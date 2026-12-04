@@ -212,60 +212,76 @@ MediStock/
 └── data/
 ```
 
-## 4. Team Responsibilities
+## Installation and Setup
 
-| Member | Responsibility | Share |
-|---|---|---:|
-| Uday | Frontend and integration | 40% |
-| Sukumar | Backend, database and Firebase | 40% |
-| Keshav | Analytics and charts | 10% |
-| Shivadhathan | Reports, barcode and testing | 10% |
+### Prerequisites
 
-## 5. Branch Management
+- Python 3.10 or later.
+- Git.
+- Visual Studio Code (recommended).
 
-- `main` – Stable and integrated code.
-- `feature/ui-development` – Frontend.
-- `feature/backend-firebase` – Backend and cloud.
-- `feature/analytics` – Analytics and charts.
-- `feature/reports-testing` – Reports and testing.
+### Clone the Repository
 
-Never push unfinished work directly to `main`. Use Pull Requests for integration.
+```bash
+git clone https://github.com/Udayck36/MediStock-aka-Medical-Inventory.git
+```
 
-## 6. Coding Standards
+### Navigate to the Project
 
-- Functions and variables: `snake_case`
-- Classes: `PascalCase`
-- Constants: `UPPER_SNAKE_CASE`
-- Database IDs: strings.
-- Dates: `YYYY-MM-DD`
-- Timestamps: ISO 8601.
-- Use `Decimal` for financial calculations.
-- Follow MediStock Development Contract Version 1.0 for shared function names, parameters, fields and return types.
+```bash
+cd MediStock-aka-Medical-Inventory
+```
 
-## 7. Architecture Rules
+### Create a Virtual Environment
 
-1. UI modules must not execute SQL or Firestore queries directly.
-2. UI modules must call service functions.
-3. Services must use the active data-source abstraction.
-4. Offline mode must use SQLite only.
-5. Online mode must use Firebase only.
-6. Cloud failures must not silently switch the application to Offline mode.
-7. Automatic synchronization is disabled.
-8. Manual inventory transfer may be supported as an explicit user-initiated operation.
-9. Historical sales must preserve prices and costs at the time of sale.
-10. Expired batches must not be included in sellable stock.
-11. Never commit database files, credentials, tokens or private configuration to GitHub.
+```bash
+python -m venv .venv
+```
 
-## 8. Development Workflow
+### Activate the Virtual Environment
 
-1. Pull the latest changes from `main`.
-2. Work only on your assigned feature branch.
-3. Test your changes.
-4. Commit with a meaningful message.
-5. Push your branch.
-6. Create a Pull Request.
-7. Wait for review and approval before merging.
+Windows PowerShell:
 
-## 9. Project Goal
+```powershell
+.venv\Scripts\Activate.ps1
+```
 
-Build a reliable, user-friendly medical inventory management system with independent offline and online operation, optional manual data transfer, accurate inventory tracking and useful business analytics.
+### Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### Run the Application
+
+```bash
+python main.py
+```
+
+*Note: MediStock is currently under development. Execution and installation instructions will be finalized as implementation progresses.*
+
+## Future Enhancements
+
+- Manual Offline-to-Online inventory transfer.
+- Improved inventory forecasting.
+- Advanced sales and business analytics.
+- Enhanced barcode-based medicine identification.
+- More detailed reports and insights.
+- Additional user and access management capabilities.
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| `DEVELOPMENT_IDEA.md` | Project development guidelines, shared naming conventions and function definitions. |
+| `ARCHITECTURE.md` | Detailed system architecture, database design and workflows. |
+
+## Project Status
+
+**Currently under development.**
+
+MediStock is being developed with an emphasis on modular architecture, reliable inventory tracking, accurate sales management and independent Offline and Online operation.
+
+## License
+
+License details will be added in a future release.
