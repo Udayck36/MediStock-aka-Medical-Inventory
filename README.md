@@ -58,9 +58,9 @@ MediStock/
 | Member | Responsibility | Share |
 |---|---|---:|
 | Uday | Frontend and integration | 40% |
-| Friend 1 | Backend, database and Firebase | 40% |
-| Friend 2 | Analytics and charts | 10% |
-| Friend 3 | Reports, barcode and testing | 10% |
+| Sukumar | Backend, database and Firebase | 40% |
+| Keshav | Analytics and charts | 10% |
+| Shivadhathan | Reports, barcode and testing | 10% |
 
 ## 5. Branch Management
 
