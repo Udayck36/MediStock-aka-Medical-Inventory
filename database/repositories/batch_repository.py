@@ -290,3 +290,26 @@ class BatchRepository:
         )
 
         return result["available_quantity"]
+    def deduct_stock(self, batch_id, quantity):
+        """Safely deduct stock from a non-expired batch."""
+
+        if type(quantity) is not int or quantity <= 0:
+            raise ValueError("Quantity must be a positive integer.")
+
+        cursor = execute_query(
+            """
+            UPDATE batches
+            SET quantity = quantity - ?
+            WHERE batch_id = ?
+              AND quantity >= ?
+              AND date(expiry_date) >= date('now', 'localtime')
+            """,
+            (quantity, batch_id, quantity)
+        )
+
+        if cursor.rowcount == 0:
+            raise ValueError(
+                "Insufficient stock, expired batch, or batch not found."
+            )
+
+        return True
