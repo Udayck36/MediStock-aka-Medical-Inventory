@@ -4,6 +4,7 @@
 # ==========================================
 
 import sqlite3
+from contextlib import contextmanager
 
 from config.settings import DATA_DIR
 from config.constants import SQLITE_DB_NAME
@@ -28,7 +29,6 @@ def initialize_database():
             timeout=10
         )
 
-        # Return rows as dictionary-like objects
         database_connection.row_factory = sqlite3.Row
 
         # Enable foreign key constraints
@@ -66,21 +66,60 @@ def close_database_connection():
         print("Database connection closed.")
 
 
+@contextmanager
+def transaction(connection=None):
+    """
+    Execute multiple database operations as one transaction.
+
+    All operations are committed together.
+    If any operation fails, all changes are rolled back.
+    """
+
+    if connection is None:
+        connection = get_database_connection()
+
+    if connection.in_transaction:
+        raise RuntimeError(
+            "A transaction is already active on this connection."
+        )
+
+    try:
+        # Acquire a write reservation before performing operations.
+        connection.execute("BEGIN IMMEDIATE")
+
+        yield connection
+
+        connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
+
+
 def execute_query(query, parameters=()):
     """Execute INSERT, UPDATE and DELETE queries."""
 
     connection = get_database_connection()
 
+    # Check whether the caller already started a transaction.
+    inside_transaction = connection.in_transaction
+
     try:
         cursor = connection.cursor()
         cursor.execute(query, parameters)
 
-        connection.commit()
+        # Commit only when not inside a managed transaction.
+        if not inside_transaction:
+            connection.commit()
 
         return cursor
 
     except sqlite3.Error:
-        connection.rollback()
+        # Let the transaction context manager handle rollback
+        # when this query is part of a larger transaction.
+        if not inside_transaction:
+            connection.rollback()
+
         raise
 
 
