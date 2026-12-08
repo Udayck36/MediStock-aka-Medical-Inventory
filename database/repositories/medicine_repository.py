@@ -18,7 +18,10 @@ class MedicineRepository:
         category=None,
         manufacturer=None,
         description=None,
-        minimum_stock=0
+        minimum_stock=0,
+        unit_name="unit",
+        pack_name="pack",
+        units_per_pack=1,
     ):
         """Add a new medicine to the database."""
 
@@ -28,6 +31,13 @@ class MedicineRepository:
         if type(minimum_stock) is not int or minimum_stock < 0:
             raise ValueError("Minimum stock must be a non-negative integer.")
 
+        for field_name, value in (("unit_name", unit_name), ("pack_name", pack_name)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name.replace('_', ' ').title()} cannot be empty.")
+
+        if type(units_per_pack) is not int or units_per_pack < 1:
+            raise ValueError("Units per pack must be a positive integer.")
+
         cursor = execute_query(
             """
             INSERT INTO medicines (
@@ -35,16 +45,22 @@ class MedicineRepository:
                 category,
                 manufacturer,
                 description,
+                unit_name,
+                pack_name,
+                units_per_pack,
                 minimum_stock,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             """,
             (
                 medicine_name.strip(),
                 category,
                 manufacturer,
                 description,
+                unit_name.strip(),
+                pack_name.strip(),
+                units_per_pack,
                 minimum_stock
             )
         )
@@ -109,6 +125,9 @@ class MedicineRepository:
             "category",
             "manufacturer",
             "description",
+            "unit_name",
+            "pack_name",
+            "units_per_pack",
             "minimum_stock"
         }
 
@@ -137,6 +156,20 @@ class MedicineRepository:
                 raise ValueError(
                     "Minimum stock must be a non-negative integer."
                 )
+
+        for field_name in ("unit_name", "pack_name"):
+            if field_name in updates:
+                value = updates[field_name]
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        f"{field_name.replace('_', ' ').title()} cannot be empty."
+                    )
+                updates[field_name] = value.strip()
+
+        if "units_per_pack" in updates:
+            units_per_pack = updates["units_per_pack"]
+            if type(units_per_pack) is not int or units_per_pack < 1:
+                raise ValueError("Units per pack must be a positive integer.")
 
         set_clause = ", ".join(
             f"{field} = ?" for field in updates

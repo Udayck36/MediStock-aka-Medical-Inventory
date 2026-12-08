@@ -1,6 +1,7 @@
 
 from PyQt5.QtCore import Qt, pyqtSignal, QPropertyAnimation, QEasingCurve
 from PyQt5.QtWidgets import (
+    QApplication,
     QWidget,
     QPushButton,
     QLabel,
@@ -28,7 +29,7 @@ class NavigationButton(QPushButton):
 
         self.shadow = QGraphicsDropShadowEffect(self)
         self.shadow.setOffset(0, 0)
-        self.shadow.setColor(QColor("#39FF14"))
+        self.shadow.setColor(QColor("#A6C8B2"))
         self.shadow.setBlurRadius(0)
 
         self.setGraphicsEffect(self.shadow)
@@ -90,6 +91,11 @@ class Sidebar(QWidget):
         self.buttons = {}
 
         self.init_ui()
+        application = QApplication.instance()
+        density = application.property("medistock_density") if application else "comfortable"
+        self.set_density(density or "comfortable")
+        accent = application.property("medistock_accent") if application else "#A6C8B2"
+        self.set_accent(accent or "#A6C8B2")
 
     def init_ui(self):
         self.main_layout = QVBoxLayout(self)
@@ -115,6 +121,7 @@ class Sidebar(QWidget):
             ("▦   Dashboard", "dashboard"),
             ("▤   Inventory", "inventory"),
             ("↗   Sales", "sales"),
+            ("◎   Customers", "customers"),
             ("◷   Credit Management", "credit"),
             ("◉   Analytics", "analytics"),
             ("▧   Reports", "reports"),
@@ -188,3 +195,14 @@ class Sidebar(QWidget):
 
         for name, button in self.buttons.items():
             button.set_active(name == page_name)
+
+    def set_density(self, density):
+        height = 38 if density == "compact" else 46
+        spacing = 7 if density == "compact" else 10
+        for button in self.buttons.values():
+            button.setFixedHeight(height)
+        self.main_layout.setSpacing(spacing)
+
+    def set_accent(self, color):
+        for button in self.buttons.values():
+            button.shadow.setColor(QColor(color))

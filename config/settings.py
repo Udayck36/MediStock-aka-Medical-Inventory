@@ -30,6 +30,8 @@ def get_default_settings():
         "app_name": APP_NAME,
         "mode": MODE_OFFLINE,
         "theme": DEFAULT_THEME,
+        "accent_color": "sage",
+        "ui_density": "comfortable",
         "currency": "INR",
         "notifications_enabled": True,
         "low_stock_limit": 10,

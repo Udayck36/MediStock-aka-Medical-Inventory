@@ -77,7 +77,10 @@ class BatchRepository:
             """
             SELECT
                 b.*,
-                m.medicine_name
+                m.medicine_name,
+                m.unit_name,
+                m.pack_name,
+                m.units_per_pack
             FROM batches b
             JOIN medicines m
                 ON b.medicine_id = m.medicine_id
@@ -92,7 +95,10 @@ class BatchRepository:
             """
             SELECT
                 b.*,
-                m.medicine_name
+                m.medicine_name,
+                m.unit_name,
+                m.pack_name,
+                m.units_per_pack
             FROM batches b
             JOIN medicines m
                 ON b.medicine_id = m.medicine_id
@@ -126,7 +132,10 @@ class BatchRepository:
             """
             SELECT
                 b.*,
-                m.medicine_name
+                m.medicine_name,
+                m.unit_name,
+                m.pack_name,
+                m.units_per_pack
             FROM batches b
             JOIN medicines m
                 ON b.medicine_id = m.medicine_id

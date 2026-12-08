@@ -2,6 +2,7 @@ import os
 from PyQt5.QtGui import QPainter, QPixmap, QColor
 from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve
 from PyQt5.QtWidgets import (
+    QApplication,
     QMainWindow,
     QWidget,
     QHBoxLayout,
@@ -13,7 +14,16 @@ from PyQt5.QtWidgets import (
 
 from ui.components.sidebar import Sidebar
 from ui.pages.dashboard_page import DashboardPage
-from ui.pages.inventory_page import InventoryPage
+from ui.pages.backend_pages import (
+    AnalyticsPage,
+    CreditPage,
+    CustomerPage,
+    InventoryPage,
+    ReportsPage,
+    SalesPage,
+    SettingsPage,
+)
+from ui.styles import get_theme_palette
 
 class PlaceholderPage(QWidget):
     """Temporary page displayed until individual screens are implemented."""
@@ -29,13 +39,13 @@ class PlaceholderPage(QWidget):
         title_label.setStyleSheet("""
             font-size: 28px;
             font-weight: bold;
-            color: #39FF14;
+            color: #A6C8B2;
         """)
 
         description_label = QLabel(description)
         description_label.setStyleSheet("""
             font-size: 13px;
-            color: #A0A4AE;
+            color: #B5C0BC;
         """)
 
         layout.addWidget(title_label)
@@ -66,10 +76,14 @@ class AppBackgroundWidget(QWidget):
         _ = event
         painter = QPainter(self)
 
-        painter.fillRect(self.rect(), QColor("#111318"))
+        application = QApplication.instance()
+        theme = application.property("medistock_theme") if application else "dark"
+        accent = application.property("medistock_accent_name") if application else "sage"
+        palette = get_theme_palette(theme, accent)
+        painter.fillRect(self.rect(), QColor(palette["background"]))
 
         if not self.background_image.isNull():
-            painter.setOpacity(0.09)
+            painter.setOpacity(0.10)
 
             scaled_image = self.background_image.scaled(
                 self.size(),
@@ -144,43 +158,26 @@ class MainWindow(QMainWindow):
             )
 
     def create_pages(self):
-        page_information = {
-    "sales": (
-        "Sales",
-        "Manage sales and transaction history."
-    ),
-    "credit": (
-        "Credit Management",
-        "Track customer balances and payments."
-    ),
-    "analytics": (
-        "Analytics",
-        "Understand your inventory and business performance."
-    ),
-    "reports": (
-        "Reports",
-        "Generate and review business reports."
-    ),
-    "settings": (
-        "Settings",
-        "Configure your MediStock application."
-    )
-}
-
         # Actual Dashboard
         self.pages["dashboard"] = DashboardPage()
         self.page_stack.addWidget(self.pages["dashboard"])
 
-        # Actual Inventory Page
-        self.pages["inventory"] = InventoryPage()
-        self.page_stack.addWidget(self.pages["inventory"])
-
-        # Temporary pages for remaining modules
-        for page_name, information in page_information.items():
-            page = PlaceholderPage(*information)
-
-            self.pages[page_name] = page
-            self.page_stack.addWidget(page)
+        # Data-backed workflow pages.
+        page_classes = {
+            "inventory": InventoryPage,
+            "sales": SalesPage,
+            "customers": CustomerPage,
+            "credit": CreditPage,
+            "analytics": AnalyticsPage,
+            "reports": ReportsPage,
+            "settings": SettingsPage,
+        }
+        for page_name, page_class in page_classes.items():
+            self.pages[page_name] = page_class()
+            self.page_stack.addWidget(self.pages[page_name])
+        self.pages["sales"].inventory_requested.connect(
+            lambda: self.switch_page("inventory")
+        )
     def switch_page(self, page_name):
         if page_name not in self.pages:
             return
@@ -189,6 +186,11 @@ class MainWindow(QMainWindow):
             return
 
         page = self.pages[page_name]
+        if page_name == "sales":
+            try:
+                page.refresh_sources()
+            except Exception as error:
+                page.error(page, error)
 
         self.page_stack.setCurrentWidget(page)
         self.sidebar.set_active_page(page_name)

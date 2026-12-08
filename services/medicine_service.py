@@ -20,7 +20,10 @@ class MedicineService:
         category=None,
         manufacturer=None,
         description=None,
-        minimum_stock=0
+        minimum_stock=0,
+        unit_name="unit",
+        pack_name="pack",
+        units_per_pack=1,
     ):
         """Validate and add a new medicine."""
 
@@ -32,7 +35,10 @@ class MedicineService:
             category=category,
             manufacturer=manufacturer,
             description=description,
-            minimum_stock=minimum_stock
+            minimum_stock=minimum_stock,
+            unit_name=unit_name,
+            pack_name=pack_name,
+            units_per_pack=units_per_pack,
         )
 
     def get_all_medicines(self, include_inactive=False):

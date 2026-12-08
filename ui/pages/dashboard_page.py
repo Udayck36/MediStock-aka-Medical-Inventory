@@ -3,6 +3,7 @@ from PyQt5.QtCore import (
     QVariantAnimation,
     QEasingCurve
 )
+from datetime import date, timedelta
 
 from PyQt5.QtGui import (
     QPainter,
@@ -13,6 +14,7 @@ from PyQt5.QtGui import (
 )
 
 from PyQt5.QtWidgets import (
+    QApplication,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
@@ -25,48 +27,42 @@ from PyQt5.QtWidgets import (
     QTableWidgetItem
 )
 
+from services.expiry_service import ExpiryService
+from services.inventory_service import InventoryService
+from services.sales_service import SalesService
+from ui.styles import get_theme_palette
+
 
 class MetricCard(QFrame):
     """Reusable dashboard statistic card."""
 
-    def __init__(self, title, value, subtitle, accent):
+    def __init__(self, title, value, subtitle):
         super().__init__()
 
         self.setObjectName("metricCard")
         self.setMinimumHeight(145)
-
-        self.setStyleSheet(f"""
-            QFrame#metricCard {{
-                background-color: #1B1F27;
-                border: 1px solid #303642;
-                border-radius: 14px;
-                border-top: 3px solid {accent};
-            }}
-        """)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(8)
 
         title_label = QLabel(title)
-        title_label.setStyleSheet(
-            "color: #A0A4AE; font-size: 14px;"
-        )
+        title_label.setObjectName("metricTitle")
 
-        value_label = QLabel(value)
-        value_label.setStyleSheet(
-            f"color: {accent}; font-size: 32px; font-weight: bold;"
-        )
+        self.value_label = QLabel(value)
+        self.value_label.setObjectName("metricValue")
 
-        subtitle_label = QLabel(subtitle)
-        subtitle_label.setStyleSheet(
-            "color: #69717F; font-size: 12px;"
-        )
+        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label.setObjectName("metricSubtitle")
 
         layout.addWidget(title_label)
-        layout.addWidget(value_label)
-        layout.addWidget(subtitle_label)
+        layout.addWidget(self.value_label)
+        layout.addWidget(self.subtitle_label)
         layout.addStretch()
+
+    def set_value(self, value, subtitle):
+        self.value_label.setText(str(value))
+        self.subtitle_label.setText(subtitle)
 
 
 class DashboardSection(QFrame):
@@ -76,25 +72,12 @@ class DashboardSection(QFrame):
         super().__init__()
 
         self.setObjectName("dashboardSection")
-        self.setStyleSheet("""
-            QFrame#dashboardSection {
-                background-color: #1B1F27;
-                border: 1px solid #303642;
-                border-radius: 14px;
-            }
-        """)
-
         self.content_layout = QVBoxLayout(self)
         self.content_layout.setContentsMargins(20, 18, 20, 18)
         self.content_layout.setSpacing(14)
 
         heading = QLabel(title)
-        heading.setStyleSheet("""
-            color: #F5F7FA;
-            font-size: 18px;
-            font-weight: bold;
-            border: none;
-        """)
+        heading.setObjectName("dashboardSectionTitle")
 
         self.content_layout.addWidget(heading)
 
@@ -120,6 +103,12 @@ class SalesChartWidget(QWidget):
         self.animation.valueChanged.connect(self.update_progress)
         self.animation.start()
 
+    def set_sales_data(self, values, labels):
+        """Update the chart with seven live daily revenue values in thousands."""
+        self.sales_data = values or [0] * 7
+        self.days = labels or [""] * 7
+        self.update()
+
     def update_progress(self, value):
         self.progress = value
         self.update()
@@ -128,13 +117,19 @@ class SalesChartWidget(QWidget):
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        application = QApplication.instance()
+        theme = application.property("medistock_theme") if application else "dark"
+        accent_name = application.property("medistock_accent_name") if application else "sage"
+        palette = get_theme_palette(theme or "dark", accent_name or "sage")
+        accent = QColor(palette["accent"])
+        panel = QColor(palette["panel"])
 
         width = self.width()
         height = self.height()
 
         # Chart background
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#171A21"))
+        painter.setBrush(panel)
         painter.drawRoundedRect(
             0, 0, width, height, 12, 12
         )
@@ -150,24 +145,25 @@ class SalesChartWidget(QWidget):
         # Horizontal grid lines and Y-axis labels
         painter.setFont(self.font())
 
-        for index, value in enumerate([30, 20, 10, 0]):
+        maximum = max(max(self.sales_data, default=0), 1)
+        for index, value in enumerate([maximum, maximum * 2 / 3, maximum / 3, 0]):
 
             y = top + (chart_height / 3) * index
 
-            painter.setPen(QPen(QColor("#303642"), 1))
+            painter.setPen(QPen(QColor(palette["border"]), 1))
             painter.drawLine(
                 int(left), int(y),
                 int(right), int(y)
             )
 
-            painter.setPen(QColor("#69717F"))
+            painter.setPen(QColor(palette["muted"]))
             painter.drawText(
                 5,
                 int(y - 7),
                 36,
                 15,
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                f"₹{value}k"
+                f"₹{value:.1f}k"
             )
 
         # Calculate chart points
@@ -178,7 +174,7 @@ class SalesChartWidget(QWidget):
             x = left + (chart_width / 6) * index
 
             y = bottom - (
-                value / 30
+                value / maximum
             ) * chart_height
 
             animated_y = bottom - (
@@ -198,14 +194,18 @@ class SalesChartWidget(QWidget):
         area.closeSubpath()
 
         gradient = QLinearGradient(0, top, 0, bottom)
-        gradient.setColorAt(0, QColor(57, 255, 20, 90))
-        gradient.setColorAt(1, QColor(57, 255, 20, 0))
+        gradient_accent = QColor(accent)
+        gradient_accent.setAlpha(85)
+        transparent_accent = QColor(accent)
+        transparent_accent.setAlpha(0)
+        gradient.setColorAt(0, gradient_accent)
+        gradient.setColorAt(1, transparent_accent)
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(gradient)
         painter.drawPath(area)
 
-        # Draw glowing green sales line
+        # Draw the sales line in the selected accent color.
         line = QPainterPath()
         line.moveTo(points[0][0], points[0][1])
 
@@ -214,7 +214,7 @@ class SalesChartWidget(QWidget):
 
         painter.setPen(
             QPen(
-                QColor("#39FF14"),
+                accent,
                 3,
                 Qt.PenStyle.SolidLine,
                 Qt.PenCapStyle.RoundCap,
@@ -229,18 +229,18 @@ class SalesChartWidget(QWidget):
         for x, y in points:
 
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#39FF14"))
+            painter.setBrush(accent)
             painter.drawEllipse(
                 int(x - 4), int(y - 4), 8, 8
             )
 
-            painter.setBrush(QColor("#171A21"))
+            painter.setBrush(panel)
             painter.drawEllipse(
                 int(x - 2), int(y - 2), 4, 4
             )
 
         # X-axis day labels
-        painter.setPen(QColor("#A0A4AE"))
+        painter.setPen(QColor(palette["secondary"]))
         painter.setFont(self.font())
 
         for index, day in enumerate(self.days):
@@ -265,7 +265,11 @@ class DashboardPage(QWidget):
 
     def __init__(self):
         super().__init__()
-
+        self.inventory_service = InventoryService()
+        self.sales_service = SalesService()
+        self.expiry_service = ExpiryService()
+        self.metric_cards = []
+        self.alert_counts = {}
         self.init_ui()
 
     def init_ui(self):
@@ -291,18 +295,12 @@ class DashboardPage(QWidget):
         heading_layout.setSpacing(5)
 
         title = QLabel("Dashboard")
-        title.setStyleSheet("""
-            color: #F5F7FA;
-            font-size: 30px;
-            font-weight: bold;
-        """)
+        title.setObjectName("dashboardTitle")
 
         subtitle = QLabel(
             "Here's what's happening with your inventory today."
         )
-        subtitle.setStyleSheet(
-            "color: #A0A4AE; font-size: 14px;"
-        )
+        subtitle.setObjectName("dashboardSubtitle")
 
         heading_layout.addWidget(title)
         heading_layout.addWidget(subtitle)
@@ -311,15 +309,7 @@ class DashboardPage(QWidget):
         header.addStretch()
 
         status = QLabel("● SYSTEM ONLINE")
-        status.setStyleSheet("""
-            color: #39FF14;
-            background-color: #202B22;
-            border: 1px solid #39FF14;
-            border-radius: 9px;
-            padding: 9px 13px;
-            font-size: 10px;
-            font-weight: bold;
-        """)
+        status.setObjectName("dashboardStatus")
 
         header.addWidget(status, alignment=Qt.AlignmentFlag.AlignTop)
 
@@ -330,18 +320,16 @@ class DashboardPage(QWidget):
         metrics.setSpacing(16)
 
         cards = [
-            ("TOTAL MEDICINES", "1,248", "Registered medicines", "#39FF14"),
-            ("AVAILABLE STOCK", "8,420", "Units across all batches", "#00D9FF"),
-            ("LOW STOCK", "18", "Require restocking", "#FFFF00"),
-            ("EXPIRED / EXPIRING", "12", "Need attention", "#BF00FF"),
+            ("TOTAL MEDICINES", "1,248", "Registered medicines"),
+            ("AVAILABLE STOCK", "8,420", "Units across all batches"),
+            ("LOW STOCK", "18", "Require restocking"),
+            ("EXPIRED / EXPIRING", "12", "Need attention"),
         ]
 
         for index, data in enumerate(cards):
-            metrics.addWidget(
-                MetricCard(*data),
-                0,
-                index
-            )
+            card = MetricCard(*data)
+            self.metric_cards.append(card)
+            metrics.addWidget(card, 0, index)
 
         main_layout.addLayout(metrics)
 
@@ -351,48 +339,34 @@ class DashboardPage(QWidget):
 
         sales_section = DashboardSection("Sales Overview")
 
-        sales_value = QLabel("₹ 24,850")
-        sales_value.setStyleSheet("""
-            color: #39FF14;
-            font-size: 32px;
-            font-weight: bold;
-            border: none;
-        """)
+        self.sales_value = QLabel("₹ 0")
+        self.sales_value.setObjectName("dashboardMetricValue")
 
-        sales_description = QLabel(
-            "Today's sample revenue"
+        self.sales_description = QLabel(
+            "Live revenue from recorded sales"
         )
-        sales_description.setStyleSheet(
-            "color: #A0A4AE; font-size: 13px; border: none;"
-        )
+        self.sales_description.setObjectName("dashboardSecondary")
 
-        sales_chart = SalesChartWidget()
+        self.sales_chart = SalesChartWidget()
 
-        sales_section.content_layout.addWidget(sales_value)
-        sales_section.content_layout.addWidget(sales_description)
-        sales_section.content_layout.addWidget(sales_chart)
+        sales_section.content_layout.addWidget(self.sales_value)
+        sales_section.content_layout.addWidget(self.sales_description)
+        sales_section.content_layout.addWidget(self.sales_chart)
 
         # Inventory alerts
         alerts_section = DashboardSection("Inventory Alerts")
 
         alert_items = [
-            ("Low Stock", "Medicines need restocking", "18", "#FFFF00"),
-            ("Expiring Soon", "Batches expire within 30 days", "7", "#BF00FF"),
-            ("Expired Stock", "Batches require attention", "5", "#FF4D8D"),
-            ("Out of Stock", "Medicines have zero quantity", "3", "#FF8C42"),
+            ("Low Stock", "Medicines need restocking", "18"),
+            ("Expiring Soon", "Batches expire within 30 days", "7"),
+            ("Expired Stock", "Batches require attention", "5"),
+            ("Out of Stock", "Medicines have zero quantity", "3"),
         ]
 
-        for label, description, count, accent in alert_items:
+        for label, description, count in alert_items:
 
             alert_card = QFrame()
-            alert_card.setStyleSheet(f"""
-                QFrame {{
-                    background-color: #202630;
-                    border: 1px solid #303642;
-                    border-left: 3px solid {accent};
-                    border-radius: 9px;
-                }}
-            """)
+            alert_card.setObjectName("dashboardAlert")
 
             alert_layout = QHBoxLayout(alert_card)
             alert_layout.setContentsMargins(12, 10, 12, 10)
@@ -403,21 +377,10 @@ class DashboardPage(QWidget):
             text_layout.setSpacing(4)
 
             alert_title = QLabel(label)
-            alert_title.setStyleSheet(f"""
-                color: {accent};
-                font-size: 13px;
-                font-weight: bold;
-                border: none;
-                background: transparent;
-            """)
+            alert_title.setObjectName("dashboardAlertTitle")
 
             alert_description = QLabel(description)
-            alert_description.setStyleSheet("""
-                color: #A0A4AE;
-                font-size: 11px;
-                border: none;
-                background: transparent;
-            """)
+            alert_description.setObjectName("dashboardSecondary")
 
             text_layout.addWidget(alert_title)
             text_layout.addWidget(alert_description)
@@ -426,19 +389,13 @@ class DashboardPage(QWidget):
             count_badge = QLabel(count)
             count_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             count_badge.setMinimumWidth(34)
-            count_badge.setStyleSheet(f"""
-                color: {accent};
-                background-color: #171A21;
-                border: 1px solid {accent};
-                border-radius: 8px;
-                padding: 5px 8px;
-                font-size: 12px;
-                font-weight: bold;
-            """)
+            count_badge.setObjectName("dashboardAlertCount")
 
             alert_layout.addLayout(text_layout)
             alert_layout.addStretch()
             alert_layout.addWidget(count_badge)
+
+            self.alert_counts[label] = count_badge
 
             alerts_section.content_layout.addWidget(alert_card)
 
@@ -453,6 +410,8 @@ class DashboardPage(QWidget):
         transactions = DashboardSection("Recent Transactions")
 
         transaction_table = QTableWidget()
+        self.transaction_table = transaction_table
+        transaction_table.setObjectName("dashboardTransactions")
 
         transaction_table.setColumnCount(5)
         transaction_table.setHorizontalHeaderLabels([
@@ -463,13 +422,7 @@ class DashboardPage(QWidget):
             "Payment Status"
         ])
 
-        # Sample transaction data
-        transaction_data = [
-            ("TXN001", "Paracetamol 500mg", "20", "₹ 450", "Paid"),
-            ("TXN002", "Amoxicillin 250mg", "10", "₹ 320", "Credit"),
-            ("TXN003", "Cetirizine 10mg", "15", "₹ 180", "Paid"),
-            ("TXN004", "Vitamin C Tablets", "25", "₹ 600", "Pending"),
-        ]
+        transaction_data = []
 
         transaction_table.setRowCount(len(transaction_data))
 
@@ -479,14 +432,6 @@ class DashboardPage(QWidget):
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
                 )
-
-                if column == 4:
-                    if value == "Paid":
-                        item.setForeground(QColor("#39FF14"))
-                    elif value == "Credit":
-                        item.setForeground(QColor("#00D9FF"))
-                    else:
-                        item.setForeground(QColor("#FFFF00"))
 
                 transaction_table.setItem(row, column, item)
 
@@ -515,38 +460,6 @@ class DashboardPage(QWidget):
 
         transaction_table.setAlternatingRowColors(True)
 
-        transaction_table.setStyleSheet("""
-            QTableWidget {
-                background-color: #1B1F27;
-                alternate-background-color: #202630;
-                color: #F5F7FA;
-                border: 1px solid #303642;
-                border-radius: 8px;
-                font-size: 12px;
-                outline: none;
-            }
-
-            QTableWidget::item {
-                padding: 10px;
-                border: none;
-            }
-
-            QTableWidget::item:selected {
-                background-color: #252B35;
-                color: #39FF14;
-            }
-
-            QHeaderView::section {
-                background-color: #252B35;
-                color: #A0A4AE;
-                padding: 12px 8px;
-                border: none;
-                border-bottom: 1px solid #303642;
-                font-size: 11px;
-                font-weight: bold;
-            }
-        """)
-
         for row in range(len(transaction_data)):
             transaction_table.setRowHeight(row, 38)
 
@@ -560,3 +473,60 @@ class DashboardPage(QWidget):
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(0, 0, 0, 0)
         page_layout.addWidget(scroll)
+        self.refresh()
+
+    def refresh(self):
+        """Refresh dashboard cards and transactions from the local services."""
+        try:
+            inventory = self.inventory_service.get_all_inventory()
+            sales = self.sales_service.get_all_sales()
+            expired = self.expiry_service.get_expired_batches()
+            expiring = self.expiry_service.get_expiring_batches()
+            available = sum(item["available_stock"] for item in inventory)
+            low = self.inventory_service.get_low_stock_medicines()
+            out = self.inventory_service.get_out_of_stock_medicines()
+            revenue = sum(float(sale["total_amount"]) for sale in sales)
+            values = [
+                (len(inventory), "Registered medicines"),
+                (available, "Sellable units across batches"),
+                (len(low), "Require restocking"),
+                (len(expired) + len(expiring), "Expired or expiring batches"),
+            ]
+            for card, (value, subtitle) in zip(self.metric_cards, values):
+                card.set_value(value, subtitle)
+            self.sales_value.setText(f"₹ {revenue:,.2f}")
+            self.sales_description.setText(f"{len(sales)} recorded sales")
+            days = [date.today() - timedelta(days=offset) for offset in range(6, -1, -1)]
+            revenue_by_day = {day: 0.0 for day in days}
+            for sale in sales:
+                try:
+                    sale_day = date.fromisoformat(str(sale["sale_date"])[:10])
+                except ValueError:
+                    continue
+                if sale_day in revenue_by_day:
+                    revenue_by_day[sale_day] += float(sale["total_amount"])
+            self.sales_chart.set_sales_data(
+                [revenue_by_day[day] / 1000 for day in days],
+                [day.strftime("%a") for day in days],
+            )
+            for label, value in {
+                "Low Stock": len(low),
+                "Expiring Soon": len(expiring),
+                "Expired Stock": len(expired),
+                "Out of Stock": len(out),
+            }.items():
+                self.alert_counts[label].setText(str(value))
+            self.transaction_table.setRowCount(0)
+            for row, sale in enumerate(sales[:10]):
+                items = self.sales_service.get_sale_by_id(sale["sale_id"])["items"]
+                medicine = items[0]["medicine_name_snapshot"] if items else "—"
+                quantity = sum(item["quantity"] for item in items)
+                values = (f"TXN{sale['sale_id']:04d}", medicine, quantity,
+                          f"₹ {float(sale['total_amount']):.2f}", sale["payment_type"].title())
+                self.transaction_table.insertRow(row)
+                for column, value in enumerate(values):
+                    self.transaction_table.setItem(row, column, QTableWidgetItem(str(value)))
+                self.transaction_table.setRowHeight(row, 38)
+        except Exception as error:
+            self.sales_description.setText(f"Unable to refresh dashboard: {error}")
+            self.transaction_table.setRowCount(0)

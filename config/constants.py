@@ -40,7 +40,7 @@ CURRENCY_SYMBOL = "₹"
 # Application Theme
 THEME_LIGHT = "light"
 THEME_DARK = "dark"
-DEFAULT_THEME = THEME_LIGHT
+DEFAULT_THEME = THEME_DARK
 
 # Notification Configuration
 NOTIFICATION_DURATION = 3000
