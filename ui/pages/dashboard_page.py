@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
     QTableWidgetItem
 )
 
+
 class MetricCard(QFrame):
     """Reusable dashboard statistic card."""
 

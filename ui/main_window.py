@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
 
 from ui.components.sidebar import Sidebar
 from ui.pages.dashboard_page import DashboardPage
+from ui.pages.inventory_page import InventoryPage
 
 class PlaceholderPage(QWidget):
     """Temporary page displayed until individual screens are implemented."""
@@ -55,7 +56,7 @@ class AppBackgroundWidget(QWidget):
         image_path = os.path.join(
             project_root,
             "assets",
-            "images",
+            "Images",
             "medistock_background.webp"
         )
 
@@ -144,35 +145,35 @@ class MainWindow(QMainWindow):
 
     def create_pages(self):
         page_information = {
-            "inventory": (
-                "Inventory",
-                "Manage medicines, batches and stock."
-            ),
-            "sales": (
-                "Sales",
-                "Manage sales and transaction history."
-            ),
-            "credit": (
-                "Credit Management",
-                "Track customer balances and payments."
-            ),
-            "analytics": (
-                "Analytics",
-                "Understand your inventory and business performance."
-            ),
-            "reports": (
-                "Reports",
-                "Generate and review business reports."
-            ),
-            "settings": (
-                "Settings",
-                "Configure your MediStock application."
-            )
-        }
+    "sales": (
+        "Sales",
+        "Manage sales and transaction history."
+    ),
+    "credit": (
+        "Credit Management",
+        "Track customer balances and payments."
+    ),
+    "analytics": (
+        "Analytics",
+        "Understand your inventory and business performance."
+    ),
+    "reports": (
+        "Reports",
+        "Generate and review business reports."
+    ),
+    "settings": (
+        "Settings",
+        "Configure your MediStock application."
+    )
+}
 
         # Actual Dashboard
         self.pages["dashboard"] = DashboardPage()
         self.page_stack.addWidget(self.pages["dashboard"])
+
+        # Actual Inventory Page
+        self.pages["inventory"] = InventoryPage()
+        self.page_stack.addWidget(self.pages["inventory"])
 
         # Temporary pages for remaining modules
         for page_name, information in page_information.items():
