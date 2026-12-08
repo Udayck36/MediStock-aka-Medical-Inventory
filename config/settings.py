@@ -13,8 +13,10 @@ from config.constants import (
 )
 
 
-# Application data directory
+# Project root directory
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Application data directory
 DATA_DIR = BASE_DIR / "data"
 
 # User settings file
