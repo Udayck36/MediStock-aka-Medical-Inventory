@@ -5,33 +5,33 @@
 THEMES = {
     "dark": {
         "background": "#171D23",
-        "page": "rgba(31, 39, 46, 224)",
-        "panel": "rgba(36, 45, 52, 214)",
-        "surface": "rgba(29, 37, 43, 220)",
-        "table": "rgba(30, 38, 44, 194)",
+        "page": "rgba(31, 39, 46, 210)",
+        "panel": "rgba(36, 45, 52, 194)",
+        "surface": "rgba(29, 37, 43, 202)",
+        "table": "rgba(30, 38, 44, 184)",
         "alternate": "rgba(230, 240, 235, 16)",
         "header": "rgba(230, 240, 235, 26)",
         "text": "#E4EAE7",
         "secondary": "#B5C0BC",
         "muted": "#8B9894",
         "border": "rgba(190, 207, 200, 58)",
-        "sidebar": "rgba(28, 36, 43, 238)",
+        "sidebar": "rgba(28, 36, 43, 226)",
         "dialog": "rgba(28, 36, 43, 250)",
     },
     "light": {
-        "background": "#E9EFEC",
-        "page": "rgba(250, 252, 251, 232)",
-        "panel": "rgba(255, 255, 255, 218)",
-        "surface": "rgba(255, 255, 255, 225)",
-        "table": "rgba(255, 255, 255, 232)",
-        "alternate": "rgba(52, 77, 65, 12)",
-        "header": "rgba(52, 77, 65, 20)",
-        "text": "#25332D",
-        "secondary": "#53645C",
-        "muted": "#718078",
-        "border": "rgba(67, 93, 79, 58)",
-        "sidebar": "rgba(246, 249, 247, 240)",
-        "dialog": "rgba(250, 252, 251, 252)",
+        "background": "#D5DDD8",
+        "page": "rgba(229, 235, 231, 222)",
+        "panel": "rgba(221, 229, 223, 214)",
+        "surface": "rgba(225, 232, 227, 222)",
+        "table": "rgba(223, 230, 225, 216)",
+        "alternate": "rgba(52, 77, 65, 15)",
+        "header": "rgba(52, 77, 65, 24)",
+        "text": "#2D3A33",
+        "secondary": "#53635A",
+        "muted": "#68776E",
+        "border": "rgba(67, 93, 79, 72)",
+        "sidebar": "rgba(220, 228, 222, 232)",
+        "dialog": "rgba(226, 233, 228, 248)",
     },
 }
 
@@ -339,10 +339,31 @@ def get_application_stylesheet(theme="dark", accent="sage", density="comfortable
         font-weight: bold;
     }}
 
-    QFrame#metricCard, QFrame#dashboardSection, QFrame#dashboardAlert {{
+    QFrame#metricCard, QFrame#analyticsMetricCard,
+    QFrame#glassCard, QFrame#dashboardSection, QFrame#dashboardAlert {{
         background-color: {palette["panel"]};
         border: 1px solid {palette["border"]};
         border-radius: 14px;
+    }}
+
+    QLabel#analyticsMetricTitle {{
+        color: {palette["secondary"]};
+        font-size: 11px;
+        font-weight: 600;
+    }}
+
+    QLabel#analyticsMetricValue {{
+        color: {palette["accent"]};
+        font-size: 23px;
+        font-weight: bold;
+    }}
+
+    QLabel#analyticsSummary, QLabel#reportSummary {{
+        color: {palette["secondary"]};
+        background-color: {palette["panel"]};
+        border: 1px solid {palette["border"]};
+        border-radius: 12px;
+        padding: 10px 14px;
     }}
 
     QLabel#dashboardSectionTitle {{

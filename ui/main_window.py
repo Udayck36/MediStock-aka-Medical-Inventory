@@ -1,5 +1,5 @@
 import os
-from PyQt5.QtGui import QPainter, QPixmap, QColor
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve
 from PyQt5.QtWidgets import (
     QApplication,
@@ -24,6 +24,7 @@ from ui.pages.backend_pages import (
     SettingsPage,
 )
 from ui.styles import get_theme_palette
+from config.constants import APP_ICON_PATH
 
 class PlaceholderPage(QWidget):
     """Temporary page displayed until individual screens are implemented."""
@@ -83,7 +84,7 @@ class AppBackgroundWidget(QWidget):
         painter.fillRect(self.rect(), QColor(palette["background"]))
 
         if not self.background_image.isNull():
-            painter.setOpacity(0.10)
+            painter.setOpacity(0.055)
 
             scaled_image = self.background_image.scaled(
                 self.size(),
@@ -104,6 +105,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("MediStock - Medical Inventory Management")
+        self.setWindowIcon(QIcon(str(APP_ICON_PATH)))
         self.setMinimumSize(1100, 700)
         self.resize(1400, 850)
 

@@ -73,13 +73,13 @@ MediStock aims to address these challenges through an integrated and user-friend
 - Daily and monthly sales charts.
 
 ### 7. Reports and Export
-- Inventory reports.
-- Sales reports.
-- Expiry reports.
-- CSV and PDF export.
+- Generate a live report of expired batches, upcoming expiries, and restock recommendations.
+- Generate CSV or landscape PDF exports from current report data, including when there are no findings.
 
 ### 8. Additional Features
 - Light and dark themes with sage, blue, violet, and amber accent colors.
+- Muted glass-style surfaces over a subtle application background image.
+- Custom MediStock application icon.
 - Comfortable and compact interface density.
 - Notifications and alerts.
 - Optional barcode scanning.

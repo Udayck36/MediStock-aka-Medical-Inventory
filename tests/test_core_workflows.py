@@ -13,7 +13,13 @@ from services.credit_service import CreditService
 from services.inventory_service import InventoryService
 from services.medicine_service import MedicineService
 from services.sales_service import SalesService
-from ui.pages.backend_pages import SalesPage, _base_unit_price, _quantity_label
+from ui.pages.backend_pages import (
+    AnalyticsPage,
+    ReportsPage,
+    SalesPage,
+    _base_unit_price,
+    _quantity_label,
+)
 from ui.styles import apply_application_theme, get_application_stylesheet
 
 
@@ -191,7 +197,8 @@ def test_light_dark_accent_and_density_themes(qt_app):
     light_sheet = get_application_stylesheet("light", "blue", "compact")
 
     assert "#171D23" in dark_sheet
-    assert "#E9EFEC" in light_sheet
+    assert "#D5DDD8" in light_sheet
+    assert "#FFFFFF" not in light_sheet
     assert "padding: 5px 8px" in light_sheet
 
     apply_application_theme(qt_app, "light", "blue", "compact")
@@ -199,6 +206,56 @@ def test_light_dark_accent_and_density_themes(qt_app):
     assert qt_app.property("medistock_accent_name") == "blue"
     assert qt_app.property("medistock_density") == "compact"
     apply_application_theme(qt_app, "dark", "sage", "comfortable")
+
+
+def test_reports_generate_live_data_and_export_empty_results(
+    database, qt_app, tmp_path, monkeypatch
+):
+    page = ReportsPage()
+
+    assert page.report_rows == []
+    assert "no expiry or restock alerts" in page.summary.text().lower()
+
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.QFileDialog.getSaveFileName",
+        lambda *args: (str(tmp_path / "empty_report"), ""),
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+
+    page.export_csv()
+    csv_path = tmp_path / "empty_report.csv"
+    assert csv_path.exists()
+    assert csv_path.read_text(encoding="utf-8-sig").strip() == "Type,Medicine,Details,Action"
+
+    page.export_pdf()
+    pdf_path = tmp_path / "empty_report.pdf"
+    assert pdf_path.read_bytes().startswith(b"%PDF")
+    page.close()
+
+
+def test_generate_report_includes_current_expiry_and_restock_alerts(
+    database, qt_app
+):
+    add_medicine_with_batch(
+        database,
+        quantity=1,
+        expiry=date.today() - timedelta(days=1),
+    )
+    page = ReportsPage()
+
+    page.generate_button.click()
+
+    categories = {row[0] for row in page.report_rows}
+    assert categories == {"Expired", "Restock"}
+    assert "2 findings" in page.summary.text()
+    page.close()
+
+
+def test_analytics_renders_glassy_metric_cards(database, qt_app):
+    page = AnalyticsPage()
+    assert len(page.metric_cards) == 10
+    assert page.metric_cards[0].objectName() == "analyticsMetricCard"
+    page.close()
 
 
 def test_cash_sale_deducts_stock(database):

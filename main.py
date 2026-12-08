@@ -1,9 +1,10 @@
 
 import sys
 
+from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QApplication
 
-from config.constants import APP_NAME, APP_ORGANIZATION
+from config.constants import APP_ICON_PATH, APP_NAME, APP_ORGANIZATION
 from config.settings import load_settings
 from database.schema import initialize_schema
 from database.sqlite_manager import close_database_connection
@@ -20,6 +21,7 @@ def main():
 
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_ORGANIZATION)
+    app.setWindowIcon(QIcon(str(APP_ICON_PATH)))
 
     # Apply global MediStock theme
     settings = load_settings()

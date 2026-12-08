@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog,
-    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QCheckBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QDoubleSpinBox, QSpinBox, QTableWidget, QTableWidgetItem,
     QScrollArea, QVBoxLayout, QWidget,
 )
@@ -830,7 +830,8 @@ class CreditPage(BasePage):
                 values = (credit["credit_id"], customer["customer_name"] if customer else "—", f'₹ {credit["total_amount"]:.2f}',
                     f'₹ {credit["paid_amount"]:.2f}', f'₹ {credit["pending_amount"]:.2f}', credit["due_date"], credit["status"])
                 for c, value in enumerate(values): self.grid.setItem(r, c, _item(value))
-        except Exception as error: self.error(self, error)
+        except Exception as error:
+            self.error(self, error)
 
     def record_payment(self):
         selected = self.grid.currentRow()
@@ -852,17 +853,33 @@ class CreditPage(BasePage):
                 self.credits.record_payment(credit["credit_id"], amount.value(), method.currentText())
                 QMessageBox.information(self, "MediStock", "Payment recorded.")
                 self.refresh()
-            except Exception as error: self.error(self, error)
+            except Exception as error:
+                self.error(self, error)
 
 
 class AnalyticsPage(BasePage):
     def __init__(self):
         super().__init__("Analytics", "Live inventory, sales, credit and expiry indicators.")
-        self.inventory = InventoryService(); self.sales = SalesService(); self.credits = CreditService(); self.expiry = ExpiryService()
-        self.summary = QLabel(); self.summary.setWordWrap(True); self.summary.setObjectName("analyticsSummary")
-        self.layout.addWidget(self.summary)
-        self.grid = self.table(["Metric", "Value"])
-        button = QPushButton("Refresh analytics"); button.clicked.connect(self.refresh); self.layout.addWidget(button)
+        self.inventory = InventoryService()
+        self.sales = SalesService()
+        self.credits = CreditService()
+        self.expiry = ExpiryService()
+
+        controls = QHBoxLayout()
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setObjectName("analyticsSummary")
+        controls.addWidget(self.summary, 1)
+        refresh_button = QPushButton("Refresh analytics")
+        refresh_button.clicked.connect(self.refresh)
+        controls.addWidget(refresh_button)
+        self.layout.addLayout(controls)
+
+        self.metric_grid = QGridLayout()
+        self.metric_grid.setHorizontalSpacing(14)
+        self.metric_grid.setVerticalSpacing(14)
+        self.metric_cards = []
+        self.layout.addLayout(self.metric_grid, 1)
         self.refresh()
 
     def refresh(self):
@@ -872,65 +889,145 @@ class AnalyticsPage(BasePage):
             profit = calculate_profit_summary(self.sales)
             credit = self.credits.get_credit_summary()
             expiry = self.expiry.get_expiry_summary()
-            metrics = [("Medicines", inventory["medicine_count"]), ("Available units", inventory["available_units"]),
-                       ("Low / out of stock", f'{inventory["low_stock_count"]} / {inventory["out_of_stock_count"]}'),
-                       ("Revenue", f'₹ {sales["revenue"]:.2f}'),
-                       ("Profit", f'₹ {profit["profit"]:.2f}'),
-                       ("Profit margin", f'{profit["profit_margin"]:.1f}%'),
-                       ("Cash / credit sales", f'₹ {sales["cash_sales"]:.2f} / ₹ {sales["credit_sales"]:.2f}'),
-                       ("Outstanding credit", f'₹ {credit["total_pending"]:.2f}'),
-                       ("Expiring within 30 days", expiry["expiring_count"]), ("Expired batches", expiry["expired_count"])]
-            self.summary.setText(f"{sales['sale_count']} recorded sales • {credit['overdue_records']} overdue credit accounts")
-            self.grid.setRowCount(len(metrics))
-            for r, row in enumerate(metrics):
-                for c, value in enumerate(row): self.grid.setItem(r, c, _item(value))
-        except Exception as error: self.error(self, error)
+            currency = _currency_prefix()
+            metrics = [
+                ("Medicines", f'{inventory["medicine_count"]}'),
+                ("Available units", f'{inventory["available_units"]:,}'),
+                ("Low / out of stock", f'{inventory["low_stock_count"]} / {inventory["out_of_stock_count"]}'),
+                ("Revenue", f'{currency}{sales["revenue"]:,.2f}'),
+                ("Profit", f'{currency}{profit["profit"]:,.2f}'),
+                ("Profit margin", f'{profit["profit_margin"]:.1f}%'),
+                ("Cash / credit sales", f'{currency}{sales["cash_sales"]:,.2f} / {currency}{sales["credit_sales"]:,.2f}'),
+                ("Outstanding credit", f'{currency}{credit["total_pending"]:,.2f}'),
+                ("Expiring within 30 days", f'{expiry["expiring_count"]}'),
+                ("Expired batches", f'{expiry["expired_count"]}'),
+            ]
+            self.summary.setText(
+                f'{sales["sale_count"]} recorded sales  •  '
+                f'{credit["overdue_records"]} overdue credit accounts'
+            )
+            for card in self.metric_cards:
+                self.metric_grid.removeWidget(card)
+                card.deleteLater()
+            self.metric_cards.clear()
+
+            for index, (title, value) in enumerate(metrics):
+                card = QFrame()
+                card.setObjectName("analyticsMetricCard")
+                card_layout = QVBoxLayout(card)
+                card_layout.setContentsMargins(16, 13, 16, 13)
+                card_layout.setSpacing(6)
+
+                title_label = QLabel(title)
+                title_label.setObjectName("analyticsMetricTitle")
+                value_label = QLabel(value)
+                value_label.setObjectName("analyticsMetricValue")
+                value_label.setWordWrap(True)
+                card_layout.addWidget(title_label)
+                card_layout.addWidget(value_label)
+                self.metric_grid.addWidget(card, index // 2, index % 2)
+                self.metric_cards.append(card)
+        except Exception as error:
+            self.error(self, error)
 
 
 class ReportsPage(BasePage):
     def __init__(self):
         super().__init__("Reports", "Expiry and restock recommendations generated from live data.")
-        self.expiry = ExpiryService(); self.restock = RestockService()
+        self.expiry = ExpiryService()
+        self.restock = RestockService()
         controls = QHBoxLayout()
-        refresh = QPushButton("Generate report"); refresh.clicked.connect(self.refresh)
-        csv_button = QPushButton("Export CSV"); csv_button.clicked.connect(self.export_csv)
-        pdf_button = QPushButton("Export PDF"); pdf_button.clicked.connect(self.export_pdf)
+        self.generate_button = QPushButton("Generate Report")
+        self.generate_button.clicked.connect(self.refresh)
+        csv_button = QPushButton("Generate CSV")
+        csv_button.clicked.connect(self.export_csv)
+        pdf_button = QPushButton("Generate PDF")
+        pdf_button.clicked.connect(self.export_pdf)
         controls.addStretch()
-        controls.addWidget(refresh); controls.addWidget(csv_button); controls.addWidget(pdf_button)
+        controls.addWidget(self.generate_button)
+        controls.addWidget(csv_button)
+        controls.addWidget(pdf_button)
         self.layout.addLayout(controls)
+        self.summary = QLabel()
+        self.summary.setObjectName("reportSummary")
+        self.summary.setWordWrap(True)
+        self.layout.addWidget(self.summary)
         self.headers = ["Type", "Medicine", "Details", "Action"]
         self.report_rows = []
-        self.grid = self.table(self.headers); self.refresh()
+        self.grid = self.table(self.headers)
+        self.refresh()
 
     def refresh(self):
         try:
             rows = []
-            for batch in self.expiry.get_expired_batches(): rows.append(("Expired", batch["medicine_name"], f'Batch {batch["batch_number"]} expired {batch["expiry_date"]}', "Remove / review"))
-            for batch in self.expiry.get_expiring_batches(): rows.append(("Expiring", batch["medicine_name"], f'Batch {batch["batch_number"]} expires {batch["expiry_date"]}', "Prioritise sale"))
-            for item in self.restock.get_restock_recommendations(): rows.append(("Restock", item["medicine_name"], f'{item["available_stock"]} available; minimum {item["minimum_stock"]}', f'Order {item["recommended_quantity"]}'))
+            for batch in self.expiry.get_expired_batches():
+                rows.append((
+                    "Expired",
+                    batch["medicine_name"],
+                    f'Batch {batch["batch_number"]} expired {batch["expiry_date"]}',
+                    "Remove / review",
+                ))
+            for batch in self.expiry.get_expiring_batches():
+                rows.append((
+                    "Expiring",
+                    batch["medicine_name"],
+                    f'Batch {batch["batch_number"]} expires {batch["expiry_date"]}',
+                    "Prioritise sale",
+                ))
+            for item in self.restock.get_restock_recommendations():
+                rows.append((
+                    "Restock",
+                    item["medicine_name"],
+                    f'{item["available_stock"]} available; minimum {item["minimum_stock"]}',
+                    f'Order {item["recommended_quantity"]}',
+                ))
             self.report_rows = rows
             self.grid.setRowCount(len(rows))
-            for r, row in enumerate(rows):
-                for c, value in enumerate(row): self.grid.setItem(r, c, _item(value))
-        except Exception as error: self.error(self, error)
+            for row_index, row in enumerate(rows):
+                for column, value in enumerate(row):
+                    self.grid.setItem(row_index, column, _item(value))
+            counts = {category: sum(row[0] == category for row in rows)
+                      for category in ("Expired", "Expiring", "Restock")}
+            if rows:
+                self.summary.setText(
+                    f'Report generated: {len(rows)} findings  •  '
+                    f'{counts["Expired"]} expired  •  {counts["Expiring"]} expiring  •  '
+                    f'{counts["Restock"]} restock recommendations'
+                )
+            else:
+                self.summary.setText(
+                    "Report generated: no expiry or restock alerts found. "
+                    "CSV and PDF exports are available."
+                )
+            return True
+        except Exception as error:
+            self.error(self, error)
+        self.report_rows = []
+        self.grid.setRowCount(0)
+        self.summary.setText("Report generation failed. Fix the issue and try again.")
+        return False
 
     def export_csv(self):
-        if not self.report_rows:
-            return self.error(self, "Generate report data before exporting.")
+        if not self.refresh():
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "medistock_report.csv", "CSV Files (*.csv)")
         if path:
             try:
+                if not path.lower().endswith(".csv"):
+                    path += ".csv"
                 export_rows(path, self.headers, self.report_rows)
                 QMessageBox.information(self, "MediStock", "CSV report exported.")
             except Exception as error:
                 self.error(self, error)
 
     def export_pdf(self):
-        if not self.report_rows:
-            return self.error(self, "Generate report data before exporting.")
+        if not self.refresh():
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Export PDF", "medistock_report.pdf", "PDF Files (*.pdf)")
         if path:
             try:
+                if not path.lower().endswith(".pdf"):
+                    path += ".pdf"
                 export_table(path, "MediStock Inventory Report", self.headers, self.report_rows)
                 QMessageBox.information(self, "MediStock", "PDF report exported.")
             except Exception as error:

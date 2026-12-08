@@ -10,7 +10,8 @@ from PyQt5.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect
 )
-from PyQt5.QtGui import QColor
+from PyQt5.QtGui import QColor, QIcon
+from config.constants import APP_ICON_PATH
 
 
 class NavigationButton(QPushButton):
@@ -154,10 +155,16 @@ class Sidebar(QWidget):
         brand_layout = QHBoxLayout()
         brand_layout.setSpacing(10)
 
-        brand_icon = QLabel("M")
+        brand_icon = QLabel()
         brand_icon.setObjectName("brandIcon")
         brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand_icon.setFixedSize(42, 42)
+        icon = QIcon(str(APP_ICON_PATH))
+        icon_pixmap = icon.pixmap(32, 32)
+        if icon_pixmap.isNull():
+            brand_icon.setText("M")
+        else:
+            brand_icon.setPixmap(icon_pixmap)
 
         brand_text_layout = QVBoxLayout()
         brand_text_layout.setSpacing(1)

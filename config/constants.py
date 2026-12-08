@@ -3,10 +3,13 @@
 # MediStock - Application Constants
 # ==========================================
 
+from pathlib import Path
+
 # Application Information
 APP_NAME = "MediStock"
 APP_VERSION = "1.0.0"
 APP_ORGANIZATION = "MediStock Team"
+APP_ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "medistock_icon.svg"
 
 # Application Window
 WINDOW_WIDTH = 1200
