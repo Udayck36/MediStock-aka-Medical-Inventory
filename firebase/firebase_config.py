@@ -24,6 +24,14 @@ FIREBASE_PROJECT_ID = os.getenv(
     "FIREBASE_PROJECT_ID", ""
 ).strip()
 
+GOOGLE_CLIENT_ID = os.getenv(
+    "GOOGLE_CLIENT_ID", ""
+).strip()
+
+GOOGLE_CLIENT_SECRET = os.getenv(
+    "GOOGLE_CLIENT_SECRET", ""
+).strip()
+
 FIREBASE_AUTH_URL = (
     "https://identitytoolkit.googleapis.com/v1"
 )
