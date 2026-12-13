@@ -6,18 +6,66 @@
 from datetime import date
 from math import isfinite
 
-from database.repositories.credit_repository import CreditRepository
-from database.repositories.customer_repository import CustomerRepository
-from database.repositories.sales_repository import SalesRepository
+from database.repositories.credit_repository import (
+    CreditRepository as SQLiteCreditRepository,
+)
+from database.repositories.customer_repository import (
+    CustomerRepository as SQLiteCustomerRepository,
+)
+from database.repositories.sales_repository import (
+    SalesRepository as SQLiteSalesRepository,
+)
+
+from services.mode_manager import (
+    OFFLINE_MODE,
+    ONLINE_MODE,
+    get_current_mode,
+)
 
 
 class CreditService:
     """Handle customer credit and payment-related business logic."""
 
     def __init__(self):
-        self.credit_repository = CreditRepository()
-        self.customer_repository = CustomerRepository()
-        self.sales_repository = SalesRepository()
+        self._repository_mode = None
+        self.credit_repository = None
+        self.customer_repository = None
+        self.sales_repository = None
+
+        self._ensure_repositories()
+
+    def _ensure_repositories(self):
+        """Select repositories according to the current application mode."""
+
+        mode = get_current_mode()
+
+        if mode == self._repository_mode:
+            return
+
+        if mode == OFFLINE_MODE:
+            self.credit_repository = SQLiteCreditRepository()
+            self.customer_repository = SQLiteCustomerRepository()
+            self.sales_repository = SQLiteSalesRepository()
+
+        elif mode == ONLINE_MODE:
+            from firebase.repositories.credit_repository import (
+                CreditRepository as FirestoreCreditRepository,
+            )
+            from firebase.repositories.customer_repository import (
+                CustomerRepository as FirestoreCustomerRepository,
+            )
+            from firebase.repositories.sales_repository import (
+                SalesRepository as FirestoreSalesRepository,
+            )
+
+            self.credit_repository = FirestoreCreditRepository()
+            self.customer_repository = FirestoreCustomerRepository()
+            self.sales_repository = FirestoreSalesRepository()
+
+        else:
+            raise RuntimeError(f"Unsupported application mode: {mode}")
+
+        self._repository_mode = mode
 
     @staticmethod
     def _validate_amount(amount, field_name="Amount"):
@@ -59,6 +107,8 @@ class CreditService:
     ):
         """Create a credit record for an existing credit sale."""
 
+        self._ensure_repositories()
+
         self._validate_amount(total_amount, "Credit amount")
         self._validate_due_date(due_date)
 
@@ -77,7 +127,7 @@ class CreditService:
         if sale["payment_type"] != "credit":
             raise ValueError("Credit can only be created for credit sales.")
 
-        if sale["customer_id"] != customer_id:
+        if str(sale["customer_id"]) != str(customer_id):
             raise ValueError(
                 "Customer does not match the customer recorded in the sale."
             )
@@ -89,7 +139,10 @@ class CreditService:
 
         existing_credits = self.credit_repository.get_all_credits()
 
-        if any(credit["sale_id"] == sale_id for credit in existing_credits):
+        if any(
+            str(credit["sale_id"]) == str(sale_id)
+            for credit in existing_credits
+        ):
             raise ValueError("A credit record already exists for this sale.")
 
         return self.credit_repository.add_credit(
@@ -101,6 +154,8 @@ class CreditService:
 
     def record_payment(self, credit_id, amount, payment_method):
         """Record a partial or full credit payment."""
+
+        self._ensure_repositories()
 
         self._validate_amount(amount, "Payment amount")
 
@@ -127,6 +182,8 @@ class CreditService:
     def get_credit_by_id(self, credit_id):
         """Retrieve credit details with payment history."""
 
+        self._ensure_repositories()
+
         credit = self.credit_repository.get_credit_by_id(credit_id)
 
         if credit is None:
@@ -143,10 +200,13 @@ class CreditService:
     def get_all_credits(self):
         """Retrieve all customer credit records."""
 
+        self._ensure_repositories()
         return self.credit_repository.get_all_credits()
 
     def get_customer_credit_history(self, customer_id):
         """Retrieve all credit records belonging to a customer."""
+
+        self._ensure_repositories()
 
         customer = self.customer_repository.get_customer_by_id(
             customer_id
@@ -162,10 +222,13 @@ class CreditService:
     def get_pending_credits(self):
         """Retrieve unpaid and partially paid credit records."""
 
+        self._ensure_repositories()
         return self.credit_repository.get_pending_credits()
 
     def get_overdue_credits(self):
         """Retrieve unpaid credits whose due date has passed."""
+
+        self._ensure_repositories()
 
         today = date.today()
         overdue_credits = []
@@ -192,6 +255,8 @@ class CreditService:
     def get_payment_history(self, credit_id):
         """Retrieve payment history for a credit record."""
 
+        self._ensure_repositories()
+
         credit = self.credit_repository.get_credit_by_id(credit_id)
 
         if credit is None:
@@ -201,6 +266,8 @@ class CreditService:
 
     def get_credit_summary(self):
         """Calculate overall customer credit statistics."""
+
+        self._ensure_repositories()
 
         credits = self.get_all_credits()
 

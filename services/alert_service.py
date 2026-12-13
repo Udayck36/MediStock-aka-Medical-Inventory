@@ -4,11 +4,16 @@
 # ==========================================
 
 from database.repositories.inventory_alert_repository import (
-    InventoryAlertRepository
+    InventoryAlertRepository as SQLiteAlertRepository
 )
 
 from services.inventory_service import InventoryService
 from services.expiry_service import ExpiryService
+from services.mode_manager import (
+    OFFLINE_MODE,
+    ONLINE_MODE,
+    get_current_mode,
+)
 
 
 class AlertService:
@@ -22,9 +27,41 @@ class AlertService:
     }
 
     def __init__(self):
-        self.alert_repository = InventoryAlertRepository()
+        self._current_mode = None
+        self.alert_repository = None
+
         self.inventory_service = InventoryService()
         self.expiry_service = ExpiryService()
+
+        self._ensure_repositories()
+
+    def _ensure_repositories(self):
+        """Select the alert repository for the current mode."""
+
+        mode = get_current_mode()
+
+        if mode == self._current_mode:
+            return
+
+        if mode == OFFLINE_MODE:
+            self.alert_repository = SQLiteAlertRepository()
+
+        elif mode == ONLINE_MODE:
+            from firebase.repositories.inventory_alert_repository import (
+                InventoryAlertRepository as FirestoreAlertRepository
+            )
+
+            self.alert_repository = FirestoreAlertRepository()
+
+        else:
+            raise ValueError(f"Unsupported application mode: {mode}")
+
+        self._current_mode = mode
+
+    @staticmethod
+    def _normalize_id(value):
+        """Normalize IDs for consistent cross-backend comparisons."""
+        return str(value) if value is not None else None
 
     def _build_alerts(self, near_expiry_days=30):
         """Identify all alerts that should currently be active."""
@@ -47,9 +84,7 @@ class AlertService:
 
             if available_stock == 0:
                 alert_type = "out_of_stock"
-                message = (
-                    f"{medicine_name} is out of stock."
-                )
+                message = f"{medicine_name} is out of stock."
 
             elif available_stock <= minimum_stock:
                 alert_type = "low_stock"
@@ -62,7 +97,11 @@ class AlertService:
             else:
                 continue
 
-            key = (alert_type, medicine_id, None)
+            key = (
+                alert_type,
+                self._normalize_id(medicine_id),
+                None
+            )
 
             desired_alerts[key] = {
                 "medicine_id": medicine_id,
@@ -78,7 +117,11 @@ class AlertService:
             medicine_id = batch["medicine_id"]
             batch_id = batch["batch_id"]
 
-            key = ("expired", medicine_id, batch_id)
+            key = (
+                "expired",
+                self._normalize_id(medicine_id),
+                self._normalize_id(batch_id)
+            )
 
             desired_alerts[key] = {
                 "medicine_id": medicine_id,
@@ -99,7 +142,11 @@ class AlertService:
             medicine_id = batch["medicine_id"]
             batch_id = batch["batch_id"]
 
-            key = ("near_expiry", medicine_id, batch_id)
+            key = (
+                "near_expiry",
+                self._normalize_id(medicine_id),
+                self._normalize_id(batch_id)
+            )
 
             desired_alerts[key] = {
                 "medicine_id": medicine_id,
@@ -121,6 +168,8 @@ class AlertService:
         Avoid duplicate alerts and deactivate resolved alerts.
         """
 
+        self._ensure_repositories()
+
         desired_alerts = self._build_alerts(near_expiry_days)
 
         existing_alerts = self.alert_repository.get_all_alerts()
@@ -136,8 +185,8 @@ class AlertService:
 
             key = (
                 alert["alert_type"],
-                alert["medicine_id"],
-                alert["batch_id"]
+                self._normalize_id(alert["medicine_id"]),
+                self._normalize_id(alert["batch_id"])
             )
 
             if key in active_by_key:
@@ -174,16 +223,19 @@ class AlertService:
     def get_active_alerts(self):
         """Retrieve all currently active alerts."""
 
+        self._ensure_repositories()
         return self.alert_repository.get_all_alerts()
 
     def get_alerts_by_type(self, alert_type):
         """Retrieve active alerts filtered by type."""
 
+        self._ensure_repositories()
         return self.alert_repository.get_alerts_by_type(alert_type)
 
     def get_alerts_by_medicine(self, medicine_id):
         """Retrieve active alerts for a particular medicine."""
 
+        self._ensure_repositories()
         return self.alert_repository.get_alerts_by_medicine(
             medicine_id
         )
@@ -191,4 +243,5 @@ class AlertService:
     def deactivate_alert(self, alert_id):
         """Manually deactivate an alert."""
 
+        self._ensure_repositories()
         return self.alert_repository.deactivate_alert(alert_id)

@@ -403,3 +403,26 @@ def test_handle_invalid_json_response():
     ):
         FirestoreService._handle_response(response)
 
+
+def test_create_document_rejects_invalid_field_name(firestore_service):
+    """Test that invalid Firestore field names are rejected."""
+
+    with patch.object(
+        firestore_service,
+        "_validate_configuration"
+    ), patch.object(
+        firestore_service,
+        "_get_authenticated_context",
+        return_value=("test_user", "fake_token")
+    ), patch.object(
+        firestore_service,
+        "_send_request"
+    ) as mock_request:
+
+        with pytest.raises(ValueError):
+            firestore_service.create_document(
+                "medicines",
+                {"medicine-name": "Paracetamol"}
+            )
+
+        mock_request.assert_not_called()

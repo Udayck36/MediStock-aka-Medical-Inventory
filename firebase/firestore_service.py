@@ -217,12 +217,14 @@ class FirestoreService:
 
     @staticmethod
     def _encode_fields(data):
-        """Encode a Python dictionary for Firestore."""
+        """Encode and validate a Python dictionary for Firestore."""
 
         if not isinstance(data, dict) or not data:
             raise ValueError(
                 "Document data must be a non-empty dictionary."
             )
+
+        FirestoreService._validate_field_names(data)
 
         return {
             key: FirestoreService._encode_value(value)
@@ -418,7 +420,6 @@ class FirestoreService:
         document_id = self._validate_document_id(document_id)
 
         fields = self._encode_fields(data)
-        self._validate_field_names(data)
 
         user_id, token = self._get_authenticated_context()
 
@@ -505,7 +506,8 @@ class FirestoreService:
             "user_id": user_id,
             "token": token,
             "transaction": transaction_id,
-            "writes": []
+            "writes": [],
+            "state": "active"
         }
 
     @staticmethod
@@ -519,6 +521,7 @@ class FirestoreService:
         token = transaction_context.get("token")
         transaction_id = transaction_context.get("transaction")
         writes = transaction_context.get("writes")
+        state = transaction_context.get("state")
 
         if (
             not user_id
@@ -527,6 +530,14 @@ class FirestoreService:
             or not isinstance(writes, list)
         ):
             raise ValueError("Incomplete transaction context.")
+
+        if state not in ("active", "committed", "rolled_back"):
+            raise ValueError("Invalid transaction state.")
+
+        if state != "active":
+            raise RuntimeError(
+                f"Transaction is already {state}."
+            )
 
         return user_id, token, transaction_id, writes
 
@@ -621,7 +632,6 @@ class FirestoreService:
         document_id = self._validate_document_id(document_id)
 
         fields = self._encode_fields(data)
-        self._validate_field_names(data)
 
         document_name = (
             f"projects/{FIREBASE_PROJECT_ID}"
@@ -704,11 +714,12 @@ class FirestoreService:
         )
 
         transaction_context["writes"].clear()
+        transaction_context["state"] = "committed"
 
         return result
 
     def rollback_transaction(self, transaction_context):
-        """Roll back an active Firestore transaction."""
+        """Roll back a Firestore transaction."""
 
         user_id, token, transaction_id, writes = (
             self._validate_transaction_context(transaction_context)
@@ -719,7 +730,7 @@ class FirestoreService:
             f"/databases/(default)/documents:rollback"
         )
 
-        result = self._send_request(
+        self._send_request(
             "POST",
             url,
             token,
@@ -729,6 +740,7 @@ class FirestoreService:
         )
 
         writes.clear()
+        transaction_context["state"] = "rolled_back"
 
         return True
 

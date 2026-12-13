@@ -5,14 +5,38 @@
 
 from datetime import date, datetime
 
-from database.repositories.batch_repository import BatchRepository
+from services.mode_manager import get_current_mode, OFFLINE_MODE
 
 
 class ExpiryService:
     """Handle medicine batch expiry-related operations."""
 
     def __init__(self):
-        self.batch_repository = BatchRepository()
+        self.batch_repository = None
+        self._repository_mode = None
+        self._ensure_repository()
+
+    def _ensure_repository(self):
+        """Select the batch repository for the current application mode."""
+
+        mode = get_current_mode()
+
+        if mode == self._repository_mode:
+            return
+
+        if mode == OFFLINE_MODE:
+            from database.repositories.batch_repository import BatchRepository
+
+            self.batch_repository = BatchRepository()
+
+        else:
+            from firebase.repositories.batch_repository import (
+                FirestoreBatchRepository
+            )
+
+            self.batch_repository = FirestoreBatchRepository()
+
+        self._repository_mode = mode
 
     @staticmethod
     def _parse_expiry_date(expiry_date):
@@ -37,6 +61,7 @@ class ExpiryService:
     def get_expired_batches(self):
         """Return batches that have already expired."""
 
+        self._ensure_repository()
         return self.batch_repository.get_expired_batches()
 
     def get_expiring_batches(self, days=30):
@@ -45,6 +70,7 @@ class ExpiryService:
         if type(days) is not int or days < 0:
             raise ValueError("Days must be a non-negative integer.")
 
+        self._ensure_repository()
         return self.batch_repository.get_expiring_batches(days)
 
     def get_days_until_expiry(self, expiry_date):
@@ -56,6 +82,7 @@ class ExpiryService:
     def get_batch_expiry_status(self, batch_id):
         """Get expiry details and status for one batch."""
 
+        self._ensure_repository()
         batch = self.batch_repository.get_batch_by_id(batch_id)
 
         if batch is None:
