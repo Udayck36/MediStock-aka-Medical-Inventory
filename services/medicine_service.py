@@ -32,7 +32,7 @@ class MedicineService:
 
         mode = get_current_mode()
 
-        # Reuse the existing repositories when the mode has not changed.
+        # Reuse repositories when the application mode has not changed.
         if mode == self._repository_mode:
             return
 
@@ -58,6 +58,10 @@ class MedicineService:
 
         self._repository_mode = mode
 
+    # ------------------------------------------
+    # Add Medicine
+    # ------------------------------------------
+
     def add_medicine(
         self,
         medicine_name,
@@ -65,6 +69,9 @@ class MedicineService:
         manufacturer=None,
         description=None,
         minimum_stock=0,
+        unit_name="unit",
+        pack_name="pack",
+        units_per_pack=1,
     ):
         """Validate and add a new medicine."""
 
@@ -74,12 +81,19 @@ class MedicineService:
             raise ValueError("Medicine name cannot be empty.")
 
         return self.medicine_repository.add_medicine(
-            medicine_name=medicine_name,
+            medicine_name=medicine_name.strip(),
             category=category,
             manufacturer=manufacturer,
             description=description,
             minimum_stock=minimum_stock,
+            unit_name=unit_name,
+            pack_name=pack_name,
+            units_per_pack=units_per_pack,
         )
+
+    # ------------------------------------------
+    # Get All Medicines
+    # ------------------------------------------
 
     def get_all_medicines(self, include_inactive=False):
         """Return all medicines."""
@@ -89,6 +103,10 @@ class MedicineService:
         return self.medicine_repository.get_all_medicines(
             include_inactive=include_inactive
         )
+
+    # ------------------------------------------
+    # Get Medicine By ID
+    # ------------------------------------------
 
     def get_medicine_by_id(self, medicine_id):
         """Return one medicine."""
@@ -104,6 +122,10 @@ class MedicineService:
 
         return medicine
 
+    # ------------------------------------------
+    # Search Medicines
+    # ------------------------------------------
+
     def search_medicines(self, search_term):
         """Search medicines by name."""
 
@@ -113,6 +135,10 @@ class MedicineService:
             raise ValueError("Enter a medicine name to search.")
 
         return self.medicine_repository.search_medicines(search_term)
+
+    # ------------------------------------------
+    # Update Medicine
+    # ------------------------------------------
 
     def update_medicine(self, medicine_id, **updates):
         """Update medicine information."""
@@ -126,6 +152,10 @@ class MedicineService:
             **updates,
         )
 
+    # ------------------------------------------
+    # Deactivate Medicine
+    # ------------------------------------------
+
     def deactivate_medicine(self, medicine_id):
         """Deactivate a medicine."""
 
@@ -134,6 +164,10 @@ class MedicineService:
         return self.medicine_repository.deactivate_medicine(
             medicine_id
         )
+
+    # ------------------------------------------
+    # Available Stock
+    # ------------------------------------------
 
     def get_available_stock(self, medicine_id):
         """Get sellable stock, excluding expired batches."""
@@ -145,6 +179,10 @@ class MedicineService:
         return self.batch_repository.get_available_stock(
             medicine_id
         )
+
+    # ------------------------------------------
+    # Medicine With Stock
+    # ------------------------------------------
 
     def get_medicine_with_stock(self, medicine_id):
         """Return medicine details together with available stock."""

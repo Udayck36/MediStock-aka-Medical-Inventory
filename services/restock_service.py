@@ -81,13 +81,13 @@ class RestockService:
             # Use the latest received batch purchase price for estimation.
             valid_batches = [
                 batch for batch in batches
-                if batch.get("purchase_price") is not None
+                if batch["purchase_price"] is not None
                 and batch["purchase_price"] >= 0
             ]
 
             latest_batch = max(
                 valid_batches,
-                key=lambda batch: batch.get("received_date") or "",
+                key=lambda batch: batch["received_date"] or "",
                 default=None
             )
 

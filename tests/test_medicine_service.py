@@ -107,6 +107,9 @@ def test_add_medicine(monkeypatch):
         manufacturer=None,
         description=None,
         minimum_stock=20,
+        unit_name="unit",
+        pack_name="pack",
+        units_per_pack=1,
     )
 
 
