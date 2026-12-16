@@ -1,6 +1,7 @@
 
 """Firestore repository for inventory alerts."""
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from firebase.firestore_service import FirestoreService
@@ -46,6 +47,7 @@ class InventoryAlertRepository:
             "batch_id": str(batch_id) if batch_id is not None else None,
             "alert_type": alert_type,
             "message": message.strip(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "is_active": True,
         }
 

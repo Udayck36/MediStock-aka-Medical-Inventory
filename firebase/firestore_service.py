@@ -25,11 +25,25 @@ from firebase.session_manager import (
 from firebase.auth_service import FirebaseAuthService
 
 
+class FirestoreDocumentNotFoundError(RuntimeError):
+    """Raised when a Firestore document read returns HTTP 404."""
+
+
 class FirestoreService:
     """Handle authenticated Firestore REST API operations."""
 
     TIMEOUT = 15
     MAX_PAGE_SIZE = 1000
+    DOCUMENT_ID_FIELDS = {
+        "medicines": "medicine_id",
+        "medicine_batches": "batch_id",
+        "customers": "customer_id",
+        "sales": "sale_id",
+        "sale_items": "sale_item_id",
+        "credits": "credit_id",
+        "credit_payments": "payment_id",
+        "inventory_alerts": "alert_id",
+    }
 
     def __init__(self):
         self.auth_service = FirebaseAuthService()
@@ -285,7 +299,7 @@ class FirestoreService:
                 )
 
             elif response.status_code == 404:
-                message = (
+                raise FirestoreDocumentNotFoundError(
                     "The requested Firestore document was not found."
                 )
 
@@ -368,7 +382,10 @@ class FirestoreService:
             user_id
         )
 
-        result = self._send_request("GET", url, token)
+        try:
+            result = self._send_request("GET", url, token)
+        except FirestoreDocumentNotFoundError:
+            return None
 
         return self._format_document(result)
 
@@ -395,17 +412,51 @@ class FirestoreService:
 
         url = self._collection_url(collection, user_id)
 
-        result = self._send_request(
-            "GET",
-            url,
-            token,
-            params={"pageSize": page_size}
-        )
+        documents = []
+        page_token = None
+        seen_page_tokens = set()
 
-        return [
-            self._format_document(document)
-            for document in result.get("documents", [])
-        ]
+        while True:
+            params = {"pageSize": page_size}
+
+            if page_token is not None:
+                params["pageToken"] = page_token
+
+            result = self._send_request(
+                "GET",
+                url,
+                token,
+                params=params,
+            )
+
+            if not isinstance(result, dict):
+                raise RuntimeError(
+                    "Firestore returned an invalid document list."
+                )
+
+            page_documents = result.get("documents", [])
+
+            if not isinstance(page_documents, list):
+                raise RuntimeError(
+                    "Firestore returned an invalid document list."
+                )
+
+            documents.extend(
+                self._format_document(document)
+                for document in page_documents
+            )
+
+            page_token = result.get("nextPageToken")
+
+            if not page_token:
+                return documents
+
+            if not isinstance(page_token, str) or page_token in seen_page_tokens:
+                raise RuntimeError(
+                    "Firestore returned an invalid pagination token."
+                )
+
+            seen_page_tokens.add(page_token)
 
     # ==========================================
     # UPDATE DOCUMENT
@@ -567,14 +618,17 @@ class FirestoreService:
             user_id
         )
 
-        result = self._send_request(
-            "GET",
-            url,
-            token,
-            params={
-                "transaction": transaction_id
-            }
-        )
+        try:
+            result = self._send_request(
+                "GET",
+                url,
+                token,
+                params={
+                    "transaction": transaction_id
+                }
+            )
+        except FirestoreDocumentNotFoundError:
+            return None
 
         return self._format_document(result)
 
@@ -754,10 +808,17 @@ class FirestoreService:
 
         name = document.get("name", "")
         document_id = name.rsplit("/", 1)[-1] if name else None
+        data = FirestoreService._decode_fields(
+            document.get("fields", {})
+        )
 
-        return {
-            "id": document_id,
-            **FirestoreService._decode_fields(
-                document.get("fields", {})
-            )
-        }
+        # Firestore's resource name is authoritative; stored fields must not
+        # be able to replace either canonical or SQLite-compatible IDs.
+        data["id"] = document_id
+        collection = name.rsplit("/", 2)[-2] if name.count("/") >= 2 else None
+        id_field = FirestoreService.DOCUMENT_ID_FIELDS.get(collection)
+
+        if id_field is not None:
+            data[id_field] = document_id
+
+        return data

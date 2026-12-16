@@ -2,6 +2,8 @@
 # MediStock - Batch Repository
 # ==========================================
 
+from datetime import date
+
 from database.sqlite_manager import (
     execute_query,
     fetch_one,
@@ -11,6 +13,21 @@ from database.sqlite_manager import (
 
 class BatchRepository:
     """Handle database operations related to medicine batches."""
+
+    @staticmethod
+    def _normalize_date(value, field_name, optional=False):
+        if optional and value is None:
+            return None
+
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field_name} must use YYYY-MM-DD format.")
+
+        try:
+            return date.fromisoformat(value.strip()).isoformat()
+        except ValueError as error:
+            raise ValueError(
+                f"{field_name} must use YYYY-MM-DD format."
+            ) from error
 
     def add_batch(
         self,
@@ -28,8 +45,21 @@ class BatchRepository:
         if not isinstance(batch_number, str) or not batch_number.strip():
             raise ValueError("Batch number cannot be empty.")
 
-        if not isinstance(expiry_date, str) or not expiry_date.strip():
-            raise ValueError("Expiry date cannot be empty.")
+        expiry_date = self._normalize_date(expiry_date, "Expiry date")
+        manufacturing_date = self._normalize_date(
+            manufacturing_date,
+            "Manufacturing date",
+            optional=True,
+        )
+
+        if (
+            manufacturing_date is not None
+            and date.fromisoformat(manufacturing_date)
+            >= date.fromisoformat(expiry_date)
+        ):
+            raise ValueError(
+                "Manufacturing date must be earlier than expiry date."
+            )
 
         if purchase_price < 0 or selling_price < 0:
             raise ValueError("Prices cannot be negative.")
@@ -60,7 +90,7 @@ class BatchRepository:
                 medicine_id,
                 batch_number.strip(),
                 manufacturing_date,
-                expiry_date.strip(),
+                expiry_date,
                 received_date,
                 purchase_price,
                 selling_price,
@@ -178,12 +208,17 @@ class BatchRepository:
             updates["batch_number"] = number.strip()
 
         if "expiry_date" in updates:
-            expiry = updates["expiry_date"]
+            updates["expiry_date"] = self._normalize_date(
+                updates["expiry_date"],
+                "Expiry date",
+            )
 
-            if not isinstance(expiry, str) or not expiry.strip():
-                raise ValueError("Expiry date cannot be empty.")
-
-            updates["expiry_date"] = expiry.strip()
+        if "manufacturing_date" in updates:
+            updates["manufacturing_date"] = self._normalize_date(
+                updates["manufacturing_date"],
+                "Manufacturing date",
+                optional=True,
+            )
 
         if "quantity" in updates:
             quantity = updates["quantity"]
@@ -207,6 +242,34 @@ class BatchRepository:
 
         if current_batch is None:
             return 0
+
+        manufacturing_date = updates.get(
+            "manufacturing_date",
+            current_batch["manufacturing_date"],
+        )
+        expiry_date = self._normalize_date(
+            updates.get("expiry_date", current_batch["expiry_date"]),
+            "Expiry date",
+        )
+
+        if manufacturing_date is not None:
+            manufacturing_date = self._normalize_date(
+                manufacturing_date,
+                "Manufacturing date",
+            )
+
+            if date.fromisoformat(manufacturing_date) >= date.fromisoformat(
+                expiry_date
+            ):
+                raise ValueError(
+                    "Manufacturing date must be earlier than expiry date."
+                )
+
+            if "manufacturing_date" in updates:
+                updates["manufacturing_date"] = manufacturing_date
+
+        if "expiry_date" in updates:
+            updates["expiry_date"] = expiry_date
 
         purchase_price = updates.get(
             "purchase_price",

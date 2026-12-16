@@ -10,7 +10,14 @@ from PyQt5.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from config.settings import get_default_settings, load_settings, save_settings
+from config.settings import (
+    format_currency,
+    get_currency_prefix,
+    get_default_settings,
+    load_settings,
+    save_settings,
+)
+from firebase.session_manager import is_logged_in
 from services.batch_service import BatchService
 from services.customer_service import CustomerService
 from services.alert_service import AlertService
@@ -20,12 +27,17 @@ from services.inventory_service import InventoryService
 from services.medicine_service import MedicineService
 from services.restock_service import RestockService
 from services.sales_service import SalesService
+from services.mode_manager import (
+    OFFLINE_MODE,
+    ONLINE_MODE,
+    get_current_mode,
+    set_current_mode,
+)
 from reports.csv_export import export_rows
 from reports.pdf_export import export_table
 from analytics.inventory_analytics import summarize_inventory
 from analytics.sales_analytics import summarize_sales
 from analytics.profit_analysis import calculate_profit_summary
-from database.sqlite_manager import transaction
 from ui.styles import apply_application_theme
 
 
@@ -61,13 +73,7 @@ def _base_unit_price(price, price_basis, units_per_pack):
 
 
 def _currency_prefix():
-    currency = load_settings().get("currency", "INR")
-    return {
-        "INR": "₹ ",
-        "USD": "$ ",
-        "EUR": "€ ",
-        "GBP": "£ ",
-    }.get(currency, f"{currency} ")
+    return get_currency_prefix()
 
 
 class BasePage(QWidget):
@@ -183,8 +189,8 @@ class InventoryPage(BasePage):
                         batch["quantity"], medicine["unit_name"], medicine["pack_name"],
                         medicine["units_per_pack"],
                     ),
-                    f'₹ {float(batch["purchase_price"]):.2f} / {medicine["unit_name"]}',
-                    f'₹ {float(batch["selling_price"]):.2f} / {medicine["unit_name"]}',
+                    f'{format_currency(batch["purchase_price"])} / {medicine["unit_name"]}',
+                    f'{format_currency(batch["selling_price"])} / {medicine["unit_name"]}',
                 )
                 for column, value in enumerate(values):
                     self.batch_grid.setItem(row_index, column, _item(value))
@@ -299,24 +305,22 @@ class InventoryPage(BasePage):
                     selling_unit_price = _base_unit_price(
                         selling.value(), initial_price_basis.currentData(), pack_size
                     )
-                    with transaction():
-                        medicine_id = self.medicines.add_medicine(
-                            name.text(), category.text() or None,
-                            manufacturer.text() or None, description.text() or None,
-                            minimum_stock=minimum.value(),
-                            unit_name=unit_name.text().strip(),
-                            pack_name=pack_name.text().strip(),
-                            units_per_pack=pack_size,
-                        )
-                        self.batches.add_batch(
-                            medicine_id,
-                            batch_number.text(),
-                            expiry.date().toString("yyyy-MM-dd"),
-                            purchase_unit_price,
-                            selling_unit_price,
-                            batch_quantity,
-                            received_date=date.today().isoformat(),
-                        )
+                    self.inventory.add_medicine_with_initial_batch(
+                        name.text(),
+                        category=category.text() or None,
+                        manufacturer=manufacturer.text() or None,
+                        description=description.text() or None,
+                        minimum_stock=minimum.value(),
+                        unit_name=unit_name.text().strip(),
+                        pack_name=pack_name.text().strip(),
+                        units_per_pack=pack_size,
+                        batch_number=batch_number.text(),
+                        expiry_date=expiry.date().toString("yyyy-MM-dd"),
+                        purchase_price=purchase_unit_price,
+                        selling_price=selling_unit_price,
+                        quantity=batch_quantity,
+                        received_date=date.today().isoformat(),
+                    )
                 else:
                     self.medicines.add_medicine(
                         name.text(), category.text() or None,
@@ -568,7 +572,7 @@ class SalesPage(BasePage):
         checkout.addWidget(QLabel("Customer")); checkout.addWidget(self.customer, 1)
         checkout.addWidget(QLabel("Due")); checkout.addWidget(self.due); checkout.addWidget(finish)
         self.layout.addLayout(checkout)
-        self.total_label = QLabel("Sale total: ₹ 0.00")
+        self.total_label = QLabel(f"Sale total: {format_currency(0)}")
         self.total_label.setObjectName("salesTotal")
         self.layout.addWidget(self.total_label)
         self.refresh_sources()
@@ -587,7 +591,7 @@ class SalesPage(BasePage):
             )
             self.batch.addItem(
                 f'{batch["medicine_name"]} • {batch["batch_number"]} • {stock_label} • '
-                f'₹{float(batch["selling_price"]):.2f}/{batch["unit_name"]}',
+                f'{format_currency(batch["selling_price"])}/{batch["unit_name"]}',
                 dict(batch),
             )
         if not available_batches:
@@ -649,8 +653,8 @@ class SalesPage(BasePage):
         self.grid.setRowCount(len(self.cart))
         for r, entry in enumerate(self.cart):
             batch = entry["batch"]; values = (batch["medicine_name"], batch["batch_number"], entry["quantity"],
-                f'₹ {float(batch["selling_price"]):.2f} / {batch["unit_name"]}',
-                f'₹ {float(batch["selling_price"]) * entry["quantity"]:.2f}')
+                f'{format_currency(batch["selling_price"])} / {batch["unit_name"]}',
+                format_currency(float(batch["selling_price"]) * entry["quantity"]))
             values = (
                 values[0], values[1],
                 _quantity_label(entry["quantity"], batch["unit_name"], batch["pack_name"], batch["units_per_pack"]),
@@ -658,7 +662,7 @@ class SalesPage(BasePage):
             )
             for c, value in enumerate(values): self.grid.setItem(r, c, _item(value))
             total += float(batch["selling_price"]) * entry["quantity"]
-        self.total_label.setText(f"Sale total: ₹ {total:.2f}")
+        self.total_label.setText(f"Sale total: {format_currency(total)}")
 
     def edit_quantity(self):
         row = self.grid.currentRow()
@@ -704,7 +708,12 @@ class SalesPage(BasePage):
                 payment_type=payment_type,
                 customer_id=customer_id,
                 credit_due_date=self.due.date().toString("yyyy-MM-dd") if payment_type == "credit" else None)
-            QMessageBox.information(self, "MediStock", f'Sale #{result["sale_id"]} saved: ₹ {result["total_amount"]:.2f}')
+            QMessageBox.information(
+                self,
+                "MediStock",
+                f'Sale #{result["sale_id"]} saved: '
+                f'{format_currency(result["total_amount"])}',
+            )
             self.cart.clear(); self.grid.setRowCount(0); self.refresh_sources()
         except Exception as error:
             self.error(self, error)
@@ -828,8 +837,15 @@ class CreditPage(BasePage):
             self.rows = [credit for credit, _, _ in filtered]
             self.grid.setRowCount(len(filtered))
             for r, (credit, customer, name) in enumerate(filtered):
-                values = (credit["credit_id"], customer["customer_name"] if customer else "—", f'₹ {credit["total_amount"]:.2f}',
-                    f'₹ {credit["paid_amount"]:.2f}', f'₹ {credit["pending_amount"]:.2f}', credit["due_date"], credit["status"])
+                values = (
+                    credit["credit_id"],
+                    customer["customer_name"] if customer else "—",
+                    format_currency(credit["total_amount"]),
+                    format_currency(credit["paid_amount"]),
+                    format_currency(credit["pending_amount"]),
+                    credit["due_date"],
+                    credit["status"],
+                )
                 for c, value in enumerate(values): self.grid.setItem(r, c, _item(value))
         except Exception as error:
             self.error(self, error)
@@ -839,7 +855,7 @@ class CreditPage(BasePage):
         if selected < 0: return self.error(self, "Select a credit record first.")
         credit = self.rows[selected]
         dialog = QDialog(self); dialog.setWindowTitle("Record payment"); form = QFormLayout(dialog)
-        pending = QLabel(f'₹ {float(credit["pending_amount"]):.2f}')
+        pending = QLabel(format_currency(credit["pending_amount"]))
         pending.setObjectName("accentSummary")
         amount = QDoubleSpinBox()
         amount.setRange(0.01, float(credit["pending_amount"]))
@@ -1037,9 +1053,19 @@ class ReportsPage(BasePage):
 
 class SettingsPage(BasePage):
     def __init__(self):
-        super().__init__("Settings", "Personalize appearance and application preferences.")
+        super().__init__(
+            "Settings",
+            "Personalize appearance, data source, and application preferences.",
+        )
         settings = load_settings()
         form = QFormLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Offline (SQLite)", OFFLINE_MODE)
+        self.mode.addItem("Online (Firestore)", ONLINE_MODE)
+        self.mode.setCurrentIndex(
+            max(0, self.mode.findData(get_current_mode()))
+        )
+
         self.theme = QComboBox()
         self.theme.addItem("Dark", "dark")
         self.theme.addItem("Light", "light")
@@ -1068,6 +1094,7 @@ class SettingsPage(BasePage):
         self.expiry = QSpinBox(); self.expiry.setMaximum(3650); self.expiry.setValue(settings["expiry_warning_days"])
         self.notifications = QCheckBox("Enable inventory alerts")
         self.notifications.setChecked(settings.get("notifications_enabled", True))
+        form.addRow("Data mode", self.mode)
         form.addRow("Appearance", self.theme)
         form.addRow("Accent color", self.accent)
         form.addRow("Interface density", self.density)
@@ -1083,10 +1110,40 @@ class SettingsPage(BasePage):
         save = QPushButton("Save settings")
         save.clicked.connect(self.save)
         self.layout.addWidget(save)
+        switch_mode = QPushButton("Apply data mode")
+        switch_mode.clicked.connect(self.switch_mode)
+        self.layout.addWidget(switch_mode)
         self.layout.addStretch()
         self.theme.currentIndexChanged.connect(self.preview_appearance)
         self.accent.currentIndexChanged.connect(self.preview_appearance)
         self.density.currentIndexChanged.connect(self.preview_appearance)
+
+    def switch_mode(self):
+        target_mode = self.mode.currentData()
+        current_mode = get_current_mode()
+
+        if target_mode == current_mode:
+            return
+
+        try:
+            if target_mode == ONLINE_MODE and not is_logged_in():
+                from firebase.google_auth_service import GoogleAuthService
+
+                GoogleAuthService().sign_in()
+
+            set_current_mode(target_mode)
+        except Exception as error:
+            self.mode.setCurrentIndex(
+                max(0, self.mode.findData(current_mode))
+            )
+            self.error(self, error)
+            return
+
+        QMessageBox.information(
+            self,
+            "MediStock",
+            f"Data mode switched to {target_mode}.",
+        )
 
     def preview_appearance(self, *_):
         application = QApplication.instance()

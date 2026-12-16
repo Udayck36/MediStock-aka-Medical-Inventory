@@ -35,6 +35,71 @@ def test_create_batch(repository, firestore):
     )
 
 
+def test_add_batch_rejects_manufacturing_date_after_expiry(repository, firestore):
+    firestore.get_document.return_value = {"medicine_name": "Medicine"}
+
+    with pytest.raises(
+        ValueError,
+        match="Manufacturing date must be earlier than expiry date",
+    ):
+        repository.add_batch(
+            medicine_id="med-123",
+            batch_number="B001",
+            manufacturing_date="2026-05-01",
+            expiry_date="2026-05-01",
+            purchase_price=1,
+            selling_price=2,
+        )
+
+    firestore.create_document.assert_not_called()
+
+
+def test_update_batch_rejects_manufacturing_date_not_before_expiry(
+    repository,
+    firestore,
+):
+    firestore.get_document.return_value = {
+        "manufacturing_date": "2026-01-01",
+        "expiry_date": "2026-12-31",
+        "purchase_price": 1,
+        "selling_price": 2,
+    }
+
+    with pytest.raises(
+        ValueError,
+        match="Manufacturing date must be earlier than expiry date",
+    ):
+        repository.update_batch(
+            "batch-123",
+            manufacturing_date="2026-12-31",
+        )
+
+    firestore.update_document.assert_not_called()
+
+
+def test_update_batch_rejects_expiry_before_existing_manufacturing(
+    repository,
+    firestore,
+):
+    firestore.get_document.return_value = {
+        "manufacturing_date": "2026-06-01",
+        "expiry_date": "2026-12-31",
+        "purchase_price": 1,
+        "selling_price": 2,
+    }
+
+    with pytest.raises(
+        ValueError,
+        match="Manufacturing date must be earlier than expiry date",
+    ):
+        repository.update_batch(
+            "batch-123",
+            expiry_date="2026-05-31",
+        )
+
+    firestore.update_document.assert_not_called()
+
+
 def test_get_batch(repository, firestore):
     firestore.get_document.return_value = {
         "medicine_id": "med-123",

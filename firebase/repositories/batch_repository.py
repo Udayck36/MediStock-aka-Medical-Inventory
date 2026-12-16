@@ -190,6 +190,12 @@ class FirestoreBatchRepository:
             manufacturing_date = self._validate_date(
                 manufacturing_date, "Manufacturing date"
             )
+            if date.fromisoformat(manufacturing_date) >= date.fromisoformat(
+                expiry_date
+            ):
+                raise ValueError(
+                    "Manufacturing date must be earlier than expiry date."
+                )
 
         if received_date is not None:
             received_date = self._validate_date(
@@ -407,6 +413,37 @@ class FirestoreBatchRepository:
                 raise ValueError(
                     "Selling price cannot be less than purchase price."
                 )
+
+        manufacturing_date = updates.get(
+            "manufacturing_date",
+            current_batch.get("manufacturing_date"),
+        )
+        expiry_date = updates.get(
+            "expiry_date",
+            current_batch.get("expiry_date"),
+        )
+
+        if manufacturing_date is not None:
+            manufacturing_date = self._validate_date(
+                manufacturing_date,
+                "Manufacturing date",
+            )
+            updates["manufacturing_date"] = manufacturing_date
+
+            if date.fromisoformat(manufacturing_date) >= date.fromisoformat(
+                self._validate_date(expiry_date, "Expiry date")
+            ):
+                raise ValueError(
+                    "Manufacturing date must be earlier than expiry date."
+                )
+        elif "manufacturing_date" in updates:
+            updates["manufacturing_date"] = None
+
+        if "expiry_date" in updates:
+            updates["expiry_date"] = self._validate_date(
+                expiry_date,
+                "Expiry date",
+            )
 
         updates["updated_at"] = self._timestamp()
 

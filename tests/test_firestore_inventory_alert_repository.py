@@ -56,6 +56,7 @@ def test_add_alert(repository):
     assert alert["alert_type"] == "low_stock"
     assert alert["message"] == "Stock is low"
     assert alert["is_active"] is True
+    assert alert["created_at"]
 
 
 def test_add_alert_without_batch(repository):

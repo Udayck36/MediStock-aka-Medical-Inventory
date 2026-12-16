@@ -5,7 +5,10 @@
 
 import pytest
 from unittest.mock import Mock, patch
-from firebase.firestore_service import FirestoreService
+from firebase.firestore_service import (
+    FirestoreDocumentNotFoundError,
+    FirestoreService,
+)
 
 
 @pytest.fixture
@@ -66,6 +69,53 @@ def test_unauthenticated_access_blocked(firestore_service):
         with pytest.raises(
             RuntimeError,
             match="Please log in before accessing Firestore."
+        ):
+            firestore_service._get_authenticated_context()
+
+
+def test_expired_session_refreshes_before_firestore_access(
+    firestore_service,
+):
+    with patch(
+        "firebase.firestore_service.is_logged_in",
+        return_value=True,
+    ), patch(
+        "firebase.firestore_service.get_current_user",
+        return_value={"user_id": "test_user"},
+    ), patch(
+        "firebase.firestore_service.is_token_expired",
+        return_value=True,
+    ), patch(
+        "firebase.firestore_service.get_id_token",
+        return_value="refreshed-token",
+    ):
+        firestore_service.auth_service.refresh_session = Mock()
+        context = firestore_service._get_authenticated_context()
+
+    assert context == ("test_user", "refreshed-token")
+    firestore_service.auth_service.refresh_session.assert_called_once_with()
+
+
+def test_expired_session_refresh_failure_requires_reauthentication(
+    firestore_service,
+):
+    with patch(
+        "firebase.firestore_service.is_logged_in",
+        return_value=True,
+    ), patch(
+        "firebase.firestore_service.get_current_user",
+        return_value={"user_id": "test_user"},
+    ), patch(
+        "firebase.firestore_service.is_token_expired",
+        return_value=True,
+    ):
+        firestore_service.auth_service.refresh_session = Mock(
+            side_effect=ConnectionError("refresh failed"),
+        )
+
+        with pytest.raises(
+            RuntimeError,
+            match="Session expired. Please log in again.",
         ):
             firestore_service._get_authenticated_context()
 
@@ -185,6 +235,57 @@ def test_get_document(firestore_service):
 
     mock_request.assert_called_once()
 
+
+def test_get_document_returns_none_for_an_expected_404(firestore_service):
+    with patch.object(firestore_service, "_validate_configuration"), \
+         patch.object(
+             firestore_service,
+             "_get_authenticated_context",
+             return_value=("test_user", "fake_token"),
+         ), \
+         patch.object(
+             firestore_service,
+             "_send_request",
+             side_effect=FirestoreDocumentNotFoundError(
+                 "The requested Firestore document was not found."
+             ),
+         ):
+        result = firestore_service.get_document(
+            "medicines",
+            "missing-medicine",
+        )
+
+    assert result is None
+
+
+def test_transaction_document_read_returns_none_for_404(
+    firestore_service,
+):
+    transaction = {
+        "user_id": "test_user",
+        "token": "fake_token",
+        "transaction": "transaction-id",
+        "writes": [],
+        "state": "active",
+    }
+
+    with patch.object(firestore_service, "_validate_configuration"), \
+         patch.object(
+             firestore_service,
+             "_send_request",
+             side_effect=FirestoreDocumentNotFoundError(
+                 "The requested Firestore document was not found."
+             ),
+         ):
+        result = firestore_service.get_document_in_transaction(
+            transaction,
+            "medicine_batches",
+            "missing-batch",
+        )
+
+    assert result is None
+
+
 # ==========================================
 # Firestore List Documents Test
 # ==========================================
@@ -241,6 +342,140 @@ def test_list_documents(firestore_service):
     assert result[1]["name"] == "Cetirizine"
 
     mock_request.assert_called_once()
+
+
+def test_list_documents_returns_empty_collection(firestore_service):
+    with patch.object(firestore_service, "_validate_configuration"), \
+         patch.object(
+             firestore_service,
+             "_get_authenticated_context",
+             return_value=("test_user", "fake_token"),
+         ), \
+         patch.object(
+             firestore_service,
+             "_send_request",
+             return_value={"documents": []},
+         ):
+        assert firestore_service.list_documents("medicines") == []
+
+
+def test_list_documents_follows_all_pages(firestore_service):
+    first_page = {
+        "documents": [{
+            "name": "projects/p/databases/(default)/documents/users/u/medicines/one",
+            "fields": {"medicine_name": {"stringValue": "First"}},
+        }],
+        "nextPageToken": "next-page",
+    }
+    second_page = {
+        "documents": [{
+            "name": "projects/p/databases/(default)/documents/users/u/medicines/two",
+            "fields": {"medicine_name": {"stringValue": "Second"}},
+        }],
+    }
+
+    with patch.object(firestore_service, "_validate_configuration"), \
+         patch.object(
+             firestore_service,
+             "_get_authenticated_context",
+             return_value=("test_user", "fake_token"),
+         ), \
+         patch.object(
+             firestore_service,
+             "_send_request",
+             side_effect=[first_page, second_page],
+         ) as mock_request:
+        result = firestore_service.list_documents("medicines", page_size=1)
+
+    assert [document["medicine_id"] for document in result] == [
+        "one",
+        "two",
+    ]
+    assert mock_request.call_args_list[0].kwargs["params"] == {
+        "pageSize": 1,
+    }
+    assert mock_request.call_args_list[1].kwargs["params"] == {
+        "pageSize": 1,
+        "pageToken": "next-page",
+    }
+
+
+def test_list_documents_continues_after_empty_page(firestore_service):
+    responses = [
+        {"documents": [], "nextPageToken": "next-page"},
+        {"documents": [{
+            "name": "projects/p/databases/(default)/documents/users/u/medicines/one",
+            "fields": {},
+        }]},
+    ]
+
+    with patch.object(firestore_service, "_validate_configuration"), \
+         patch.object(
+             firestore_service,
+             "_get_authenticated_context",
+             return_value=("test_user", "fake_token"),
+         ), \
+         patch.object(
+             firestore_service,
+             "_send_request",
+             side_effect=responses,
+         ) as mock_request:
+        result = firestore_service.list_documents("medicines")
+
+    assert [document["medicine_id"] for document in result] == ["one"]
+    assert mock_request.call_count == 2
+
+
+def test_list_documents_propagates_pagination_failure(firestore_service):
+    with patch.object(firestore_service, "_validate_configuration"), \
+         patch.object(
+             firestore_service,
+             "_get_authenticated_context",
+             return_value=("test_user", "fake_token"),
+         ), \
+         patch.object(
+             firestore_service,
+             "_send_request",
+             side_effect=[
+                 {"documents": [], "nextPageToken": "next-page"},
+                 ConnectionError("page request failed"),
+             ],
+         ):
+        with pytest.raises(ConnectionError, match="page request failed"):
+            firestore_service.list_documents("medicines")
+
+
+@pytest.mark.parametrize(
+    ("collection", "id_field"),
+    [
+        ("medicines", "medicine_id"),
+        ("medicine_batches", "batch_id"),
+        ("customers", "customer_id"),
+        ("sales", "sale_id"),
+        ("sale_items", "sale_item_id"),
+        ("credits", "credit_id"),
+        ("credit_payments", "payment_id"),
+        ("inventory_alerts", "alert_id"),
+    ],
+)
+def test_format_document_preserves_canonical_firestore_id(
+    collection,
+    id_field,
+):
+    formatted = FirestoreService._format_document({
+        "name": (
+            "projects/p/databases/(default)/documents/"
+            f"users/u/{collection}/canonical-id"
+        ),
+        "fields": {
+            "id": {"stringValue": "overridden-id"},
+            id_field: {"stringValue": "overridden-field-id"},
+        },
+    })
+
+    assert formatted["id"] == "canonical-id"
+    assert formatted[id_field] == "canonical-id"
+
 
 # ==========================================
 # Firestore Update Document Test

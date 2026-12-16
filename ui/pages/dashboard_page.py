@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import (
     QTableWidgetItem
 )
 
+from config.settings import format_currency, get_currency_prefix
 from services.expiry_service import ExpiryService
 from services.inventory_service import InventoryService
 from services.sales_service import SalesService
@@ -146,6 +147,7 @@ class SalesChartWidget(QWidget):
         painter.setFont(self.font())
 
         maximum = max(max(self.sales_data, default=0), 1)
+        currency_prefix = get_currency_prefix()
         for index, value in enumerate([maximum, maximum * 2 / 3, maximum / 3, 0]):
 
             y = top + (chart_height / 3) * index
@@ -163,7 +165,7 @@ class SalesChartWidget(QWidget):
                 36,
                 15,
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                f"₹{value:.1f}k"
+                f"{currency_prefix}{value:.1f}k"
             )
 
         # Calculate chart points
@@ -339,7 +341,7 @@ class DashboardPage(QWidget):
 
         sales_section = DashboardSection("Sales Overview")
 
-        self.sales_value = QLabel("₹ 0")
+        self.sales_value = QLabel(format_currency(0))
         self.sales_value.setObjectName("dashboardMetricValue")
 
         self.sales_description = QLabel(
@@ -494,7 +496,7 @@ class DashboardPage(QWidget):
             ]
             for card, (value, subtitle) in zip(self.metric_cards, values):
                 card.set_value(value, subtitle)
-            self.sales_value.setText(f"₹ {revenue:,.2f}")
+            self.sales_value.setText(format_currency(revenue))
             self.sales_description.setText(f"{len(sales)} recorded sales")
             days = [date.today() - timedelta(days=offset) for offset in range(6, -1, -1)]
             revenue_by_day = {day: 0.0 for day in days}
@@ -522,7 +524,7 @@ class DashboardPage(QWidget):
                 medicine = items[0]["medicine_name_snapshot"] if items else "—"
                 quantity = sum(item["quantity"] for item in items)
                 values = (f"TXN{sale['sale_id']:04d}", medicine, quantity,
-                          f"₹ {float(sale['total_amount']):.2f}", sale["payment_type"].title())
+                          format_currency(sale["total_amount"]), sale["payment_type"].title())
                 self.transaction_table.insertRow(row)
                 for column, value in enumerate(values):
                     self.transaction_table.setItem(row, column, QTableWidgetItem(str(value)))

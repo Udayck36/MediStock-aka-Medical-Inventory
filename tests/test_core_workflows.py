@@ -1,10 +1,12 @@
 import sqlite3
 import os
 from datetime import date, timedelta
+from unittest.mock import Mock
 
 import pytest
 from PyQt5.QtWidgets import QApplication, QMessageBox
 
+from config.settings import format_currency
 import database.sqlite_manager as sqlite_manager
 from database.schema import initialize_schema
 from database.repositories.batch_repository import BatchRepository
@@ -17,6 +19,7 @@ from ui.pages.backend_pages import (
     AnalyticsPage,
     ReportsPage,
     SalesPage,
+    SettingsPage,
     _base_unit_price,
     _quantity_label,
 )
@@ -68,6 +71,58 @@ def test_medicine_and_batch_creation(database):
     assert medicine["medicine_name"] == "Test Medicine"
     assert batch["quantity"] == 10
     assert batch["selling_price"] == 6.0
+
+
+def test_batch_creation_rejects_manufacturing_on_or_after_expiry(database):
+    medicine_id = MedicineService().add_medicine("Date Validation")
+
+    with pytest.raises(
+        ValueError,
+        match="Manufacturing date must be earlier than expiry date",
+    ):
+        BatchRepository().add_batch(
+            medicine_id=medicine_id,
+            batch_number="INVALID-DATES",
+            manufacturing_date="2026-06-01",
+            expiry_date="2026-06-01",
+            purchase_price=1,
+            selling_price=2,
+        )
+
+
+def test_batch_update_rejects_manufacturing_on_or_after_expiry(database):
+    medicine_id, batch_id = add_medicine_with_batch(database)
+    batch = BatchRepository().get_batch_by_id(batch_id)
+
+    with pytest.raises(
+        ValueError,
+        match="Manufacturing date must be earlier than expiry date",
+    ):
+        BatchRepository().update_batch(
+            batch_id,
+            manufacturing_date=batch["expiry_date"],
+        )
+
+
+def test_batch_update_rejects_expiry_before_existing_manufacturing(database):
+    medicine_id = MedicineService().add_medicine("Update Date Validation")
+    batch_id = BatchRepository().add_batch(
+        medicine_id=medicine_id,
+        batch_number="DATE-UPDATE",
+        manufacturing_date="2026-06-01",
+        expiry_date="2026-12-31",
+        purchase_price=1,
+        selling_price=2,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Manufacturing date must be earlier than expiry date",
+    ):
+        BatchRepository().update_batch(
+            batch_id,
+            expiry_date="2026-05-31",
+        )
 
 
 def test_packaging_details_are_saved_and_used_by_inventory(database):
@@ -137,6 +192,111 @@ def test_pack_and_unit_display_and_price_conversion():
     )
     assert _base_unit_price(30.0, "pack", 15) == 2.0
     assert _base_unit_price(2.0, "unit", 15) == 2.0
+
+
+def test_currency_formatting_supports_configured_currencies():
+    assert format_currency(1234.5, "INR") == "₹ 1,234.50"
+    assert format_currency(1234.5, "USD") == "$ 1,234.50"
+    assert format_currency(1234.5, "EUR") == "€ 1,234.50"
+    assert format_currency(1234.5, "GBP") == "£ 1,234.50"
+
+
+def test_settings_page_authenticates_before_switching_online(
+    qt_app,
+    monkeypatch,
+):
+    from firebase.google_auth_service import GoogleAuthService
+    from firebase.firestore_service import FirestoreService
+
+    page = SettingsPage()
+    page.mode.setCurrentIndex(page.mode.findData("online"))
+    sign_in = Mock()
+    set_mode = Mock()
+    firestore_get = Mock()
+    firestore_request = Mock()
+    monkeypatch.setattr(GoogleAuthService, "sign_in", sign_in)
+    monkeypatch.setattr(FirestoreService, "get_document", firestore_get)
+    monkeypatch.setattr(FirestoreService, "_send_request", firestore_request)
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.get_current_mode",
+        lambda: "offline",
+    )
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.is_logged_in",
+        lambda: False,
+    )
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.set_current_mode",
+        set_mode,
+    )
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+
+    page.switch_mode()
+
+    sign_in.assert_called_once_with()
+    set_mode.assert_called_once_with("online")
+    firestore_get.assert_not_called()
+    firestore_request.assert_not_called()
+    page.close()
+
+
+def test_settings_page_keeps_current_mode_if_online_auth_fails(
+    qt_app,
+    monkeypatch,
+):
+    from firebase.google_auth_service import GoogleAuthService
+
+    page = SettingsPage()
+    page.mode.setCurrentIndex(page.mode.findData("online"))
+    monkeypatch.setattr(GoogleAuthService, "sign_in", Mock(
+        side_effect=RuntimeError("Authentication failed"),
+    ))
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.get_current_mode",
+        lambda: "offline",
+    )
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.is_logged_in",
+        lambda: False,
+    )
+    set_mode = Mock()
+    monkeypatch.setattr(
+        "ui.pages.backend_pages.set_current_mode",
+        set_mode,
+    )
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.Ok)
+
+    page.switch_mode()
+
+    set_mode.assert_not_called()
+    assert page.mode.currentData() == "offline"
+    page.close()
+
+
+def test_mode_manager_switch_does_not_query_firestore(monkeypatch):
+    import services.mode_manager as mode_manager
+    from firebase.firestore_service import FirestoreService
+
+    previous_mode = mode_manager.get_current_mode()
+    firestore_request = Mock()
+    monkeypatch.setattr(
+        mode_manager,
+        "is_firebase_configured",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        FirestoreService,
+        "_send_request",
+        firestore_request,
+    )
+
+    try:
+        assert mode_manager.set_current_mode("online") == "online"
+        assert mode_manager.get_current_mode() == "online"
+    finally:
+        mode_manager.set_current_mode(previous_mode)
+
+    firestore_request.assert_not_called()
 
 
 def test_sales_pack_quantity_converts_to_smallest_units(database, qt_app):

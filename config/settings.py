@@ -58,6 +58,26 @@ def load_settings():
     return get_default_settings()
 
 
+def get_currency_prefix(currency=None):
+    """Return the display prefix for the selected currency."""
+
+    if currency is None:
+        currency = load_settings().get("currency", "INR")
+
+    return {
+        "INR": "₹ ",
+        "USD": "$ ",
+        "EUR": "€ ",
+        "GBP": "£ ",
+    }.get(currency, f"{currency} ")
+
+
+def format_currency(amount, currency=None):
+    """Format a monetary amount using the selected currency."""
+
+    return f"{get_currency_prefix(currency)}{float(amount):,.2f}"
+
+
 def save_settings(settings):
     """Save application settings locally."""
 
