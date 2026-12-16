@@ -14,16 +14,13 @@ from ui.styles import apply_application_theme
 
 def main():
     app = QApplication(sys.argv)
-
-    # Make backend tables available before any UI action uses a service.
-    initialize_schema()
-    app.aboutToQuit.connect(close_database_connection)
-
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_ORGANIZATION)
     app.setWindowIcon(QIcon(str(APP_ICON_PATH)))
 
-    # Apply global MediStock theme
+    initialize_schema()
+    app.aboutToQuit.connect(close_database_connection)
+
     settings = load_settings()
     apply_application_theme(
         app,
@@ -34,7 +31,6 @@ def main():
 
     window = MainWindow()
     window.show()
-
     sys.exit(app.exec_())
 
 

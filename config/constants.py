@@ -41,8 +41,8 @@ DEFAULT_CURRENCY = "INR"
 CURRENCY_SYMBOL = "₹"
 
 # Application Theme
-THEME_LIGHT = "light"
 THEME_DARK = "dark"
+THEME_LIGHT = "light"
 DEFAULT_THEME = THEME_DARK
 
 # Notification Configuration

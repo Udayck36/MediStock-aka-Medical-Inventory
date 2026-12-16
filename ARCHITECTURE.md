@@ -22,7 +22,7 @@ The selected mode determines which data source is accessed.
 ```text
                    MEDISTOCK
                        |
-                 PyQt5 GUI Layer
+                 PyQt5 Interface
                        |
                  Service Layer
                        |
@@ -43,14 +43,9 @@ The selected mode determines which data source is accessed.
 Location: `ui/`
 
 Responsible for:
-- Dashboard display.
-- Medicine inventory screens.
-- Medicine entry forms.
-- Sales screens.
-- Credit management.
-- Login interface.
-- Offline/Online mode switch.
-- Notifications and alerts.
+- Dashboard and inventory views.
+- Sales, customer, and credit workflows.
+- Analytics, reports, and settings.
 
 The UI communicates with the service layer and must not directly execute database queries.
 
@@ -114,7 +109,7 @@ User Launches Application
           |
      Service Layer
           |
-       PyQt5 UI
+       PyQt5 Interface
           |
      Display Results
 ```
@@ -152,7 +147,7 @@ User Launches Application
            |
       Service Layer
            |
-         PyQt5
+         PyQt5 Interface
            |
       Display Results
 ```

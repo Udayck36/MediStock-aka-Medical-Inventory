@@ -1,5 +1,4 @@
-
-# Desktop GUI
+# Desktop interface
 PyQt5>=5.15.10
 
 # Data processing and analytics

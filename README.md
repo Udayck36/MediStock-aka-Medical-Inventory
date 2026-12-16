@@ -14,6 +14,8 @@ An offline-first medical inventory management desktop application with optional 
 
 MediStock is a Python-based medical inventory management system designed to simplify and improve the management of medicines, stock levels, batches, sales and expiry dates.
 
+The application includes a straightforward desktop interface for managing inventory, sales, customers, credit, reports, and settings.
+
 It provides a centralized platform to monitor inventory, manage daily sales, track customer credit, identify stock shortages and analyze business performance.
 
 MediStock supports two independent operating modes: Offline and Online, allowing users to manage inventory locally or through cloud storage.
@@ -133,7 +135,7 @@ MediStock supports two independent operating modes.
 
 ## System Architecture
 
-MediStock follows a modular architecture that separates the user interface, business logic, database operations and analytics.
+MediStock follows a modular architecture that separates the desktop interface, business logic, database operations and analytics.
 
 ```text
                     MediStock
@@ -166,15 +168,9 @@ MediStock/
 │
 ├── ui/
 │   ├── main_window.py
-│   ├── dashboard.py
-│   ├── inventory.py
-│   ├── medicine_form.py
-│   ├── sales.py
-│   ├── credit.py
-│   ├── login.py
-│   ├── mode_switch.py
-│   ├── styles.py
-│   └── components/
+│   ├── pages/
+│   ├── components/
+│   └── styles.py
 │
 ├── database/
 │   ├── sqlite_manager.py
