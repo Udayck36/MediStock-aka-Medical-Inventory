@@ -176,3 +176,45 @@ activemq-data/
 
 # Streamlit secrets
 .streamlit/secrets.toml
+# ==========================================
+# MediStock Specific Exclusions
+# ==========================================
+
+# Executables and installers
+*.exe
+*.msi
+*.msix
+
+# Python packaging
+*.egg-info/
+.eggs/
+
+# PyInstaller
+*.manifest
+*.toc
+warn-*.txt
+
+# Application backups
+backups/
+*.backup
+*.bak
+
+# Firebase local configuration
+.firebase/
+firestore-debug.log
+ui-debug.log
+
+# Runtime application files
+crash.log
+error.log
+debug.log
+
+# Generated reports and exports
+exports/
+generated_reports/
+
+# Local user settings
+user_settings.json
+preferences.json
+# Legacy virtual environment
+.venv_old/
