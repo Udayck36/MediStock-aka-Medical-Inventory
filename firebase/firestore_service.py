@@ -34,6 +34,10 @@ class FirestoreService:
     def __init__(self):
         self.auth_service = FirebaseAuthService()
 
+    # ==========================================
+    # CONFIGURATION AND VALIDATION
+    # ==========================================
+
     def _validate_configuration(self):
         """Check Firebase configuration."""
 
@@ -84,6 +88,7 @@ class FirestoreService:
         if is_token_expired():
             try:
                 self.auth_service.refresh_session()
+
             except (RuntimeError, ConnectionError) as error:
                 raise RuntimeError(
                     "Session expired. Please log in again."
@@ -108,6 +113,18 @@ class FirestoreService:
             f"/databases/(default)/documents"
             f"/users/{safe_user_id}/{collection}"
         )
+
+    def _document_url(self, collection, document_id, user_id):
+        """Build a user-specific Firestore document URL."""
+
+        return (
+            f"{self._collection_url(collection, user_id)}"
+            f"/{quote(document_id, safe='')}"
+        )
+
+    # ==========================================
+    # FIRESTORE DATA ENCODING
+    # ==========================================
 
     @staticmethod
     def _encode_value(value):
@@ -213,11 +230,27 @@ class FirestoreService:
         }
 
     @staticmethod
+    def _validate_field_names(data):
+        """Validate top-level Firestore field names."""
+
+        for field in data:
+            if (
+                not isinstance(field, str)
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field)
+            ):
+                raise ValueError("Invalid top-level field name.")
+
+    # ==========================================
+    # HTTP RESPONSE HANDLING
+    # ==========================================
+
+    @staticmethod
     def _handle_response(response):
         """Handle Firestore API responses safely."""
 
         try:
             data = response.json() if response.content else {}
+
         except ValueError as error:
             raise RuntimeError(
                 "Firestore returned an invalid response."
@@ -280,6 +313,10 @@ class FirestoreService:
 
         return self._handle_response(response)
 
+    # ==========================================
+    # CREATE DOCUMENT
+    # ==========================================
+
     def create_document(self, collection, data, document_id=None):
         """Create a document inside the current user's collection."""
 
@@ -309,6 +346,10 @@ class FirestoreService:
 
         return self._format_document(result)
 
+    # ==========================================
+    # GET DOCUMENT
+    # ==========================================
+
     def get_document(self, collection, document_id):
         """Retrieve one document belonging to the current user."""
 
@@ -319,14 +360,19 @@ class FirestoreService:
 
         user_id, token = self._get_authenticated_context()
 
-        url = (
-            f"{self._collection_url(collection, user_id)}"
-            f"/{quote(document_id, safe='')}"
+        url = self._document_url(
+            collection,
+            document_id,
+            user_id
         )
 
         result = self._send_request("GET", url, token)
 
         return self._format_document(result)
+
+    # ==========================================
+    # LIST DOCUMENTS
+    # ==========================================
 
     def list_documents(self, collection, page_size=100):
         """Retrieve documents from the current user's collection."""
@@ -359,6 +405,10 @@ class FirestoreService:
             for document in result.get("documents", [])
         ]
 
+    # ==========================================
+    # UPDATE DOCUMENT
+    # ==========================================
+
     def update_document(self, collection, document_id, data):
         """Update fields in an existing document."""
 
@@ -366,20 +416,16 @@ class FirestoreService:
 
         collection = self._validate_collection(collection)
         document_id = self._validate_document_id(document_id)
-        fields = self._encode_fields(data)
 
-        for field in data:
-            if (
-                not isinstance(field, str)
-                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field)
-            ):
-                raise ValueError("Invalid top-level field name.")
+        fields = self._encode_fields(data)
+        self._validate_field_names(data)
 
         user_id, token = self._get_authenticated_context()
 
-        url = (
-            f"{self._collection_url(collection, user_id)}"
-            f"/{quote(document_id, safe='')}"
+        url = self._document_url(
+            collection,
+            document_id,
+            user_id
         )
 
         params = [
@@ -397,6 +443,10 @@ class FirestoreService:
 
         return self._format_document(result)
 
+    # ==========================================
+    # DELETE DOCUMENT
+    # ==========================================
+
     def delete_document(self, collection, document_id):
         """Delete a document belonging to the current user."""
 
@@ -407,14 +457,284 @@ class FirestoreService:
 
         user_id, token = self._get_authenticated_context()
 
-        url = (
-            f"{self._collection_url(collection, user_id)}"
-            f"/{quote(document_id, safe='')}"
+        url = self._document_url(
+            collection,
+            document_id,
+            user_id
         )
 
         self._send_request("DELETE", url, token)
 
         return True
+
+    # ==========================================
+    # FIRESTORE TRANSACTIONS
+    # ==========================================
+
+    def begin_transaction(self):
+        """Start a Firestore read-write transaction."""
+
+        self._validate_configuration()
+
+        user_id, token = self._get_authenticated_context()
+
+        url = (
+            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
+            f"/databases/(default)/documents:beginTransaction"
+        )
+
+        result = self._send_request(
+            "POST",
+            url,
+            token,
+            json={
+                "options": {
+                    "readWrite": {}
+                }
+            }
+        )
+
+        transaction_id = result.get("transaction")
+
+        if not transaction_id:
+            raise RuntimeError(
+                "Firestore did not return a transaction ID."
+            )
+
+        return {
+            "user_id": user_id,
+            "token": token,
+            "transaction": transaction_id,
+            "writes": []
+        }
+
+    @staticmethod
+    def _validate_transaction_context(transaction_context):
+        """Validate an active transaction context."""
+
+        if not isinstance(transaction_context, dict):
+            raise ValueError("Invalid transaction context.")
+
+        user_id = transaction_context.get("user_id")
+        token = transaction_context.get("token")
+        transaction_id = transaction_context.get("transaction")
+        writes = transaction_context.get("writes")
+
+        if (
+            not user_id
+            or not token
+            or not transaction_id
+            or not isinstance(writes, list)
+        ):
+            raise ValueError("Incomplete transaction context.")
+
+        return user_id, token, transaction_id, writes
+
+    def get_document_in_transaction(
+        self,
+        transaction_context,
+        collection,
+        document_id
+    ):
+        """Read a document inside an active Firestore transaction."""
+
+        user_id, token, transaction_id, writes = (
+            self._validate_transaction_context(transaction_context)
+        )
+
+        if writes:
+            raise RuntimeError(
+                "All transaction reads must happen before writes."
+            )
+
+        collection = self._validate_collection(collection)
+        document_id = self._validate_document_id(document_id)
+
+        url = self._document_url(
+            collection,
+            document_id,
+            user_id
+        )
+
+        result = self._send_request(
+            "GET",
+            url,
+            token,
+            params={
+                "transaction": transaction_id
+            }
+        )
+
+        return self._format_document(result)
+
+    def create_document_in_transaction(
+        self,
+        transaction_context,
+        collection,
+        document_id,
+        data
+    ):
+        """Queue a document creation inside a transaction."""
+
+        user_id, token, transaction_id, writes = (
+            self._validate_transaction_context(transaction_context)
+        )
+
+        collection = self._validate_collection(collection)
+        document_id = self._validate_document_id(document_id)
+
+        fields = self._encode_fields(data)
+
+        document_name = (
+            f"projects/{FIREBASE_PROJECT_ID}"
+            f"/databases/(default)/documents"
+            f"/users/{quote(user_id, safe='')}"
+            f"/{collection}/{quote(document_id, safe='')}"
+        )
+
+        writes.append({
+            "update": {
+                "name": document_name,
+                "fields": fields
+            },
+            "currentDocument": {
+                "exists": False
+            }
+        })
+
+        return True
+
+    def update_document_in_transaction(
+        self,
+        transaction_context,
+        collection,
+        document_id,
+        data
+    ):
+        """Queue a document update inside a transaction."""
+
+        user_id, token, transaction_id, writes = (
+            self._validate_transaction_context(transaction_context)
+        )
+
+        collection = self._validate_collection(collection)
+        document_id = self._validate_document_id(document_id)
+
+        fields = self._encode_fields(data)
+        self._validate_field_names(data)
+
+        document_name = (
+            f"projects/{FIREBASE_PROJECT_ID}"
+            f"/databases/(default)/documents"
+            f"/users/{quote(user_id, safe='')}"
+            f"/{collection}/{quote(document_id, safe='')}"
+        )
+
+        writes.append({
+            "update": {
+                "name": document_name,
+                "fields": fields
+            },
+            "updateMask": {
+                "fieldPaths": list(data.keys())
+            },
+            "currentDocument": {
+                "exists": True
+            }
+        })
+
+        return True
+
+    def delete_document_in_transaction(
+        self,
+        transaction_context,
+        collection,
+        document_id
+    ):
+        """Queue a document deletion inside a transaction."""
+
+        user_id, token, transaction_id, writes = (
+            self._validate_transaction_context(transaction_context)
+        )
+
+        collection = self._validate_collection(collection)
+        document_id = self._validate_document_id(document_id)
+
+        document_name = (
+            f"projects/{FIREBASE_PROJECT_ID}"
+            f"/databases/(default)/documents"
+            f"/users/{quote(user_id, safe='')}"
+            f"/{collection}/{quote(document_id, safe='')}"
+        )
+
+        writes.append({
+            "delete": document_name,
+            "currentDocument": {
+                "exists": True
+            }
+        })
+
+        return True
+
+    def commit_transaction(self, transaction_context):
+        """Atomically commit all queued transaction writes."""
+
+        user_id, token, transaction_id, writes = (
+            self._validate_transaction_context(transaction_context)
+        )
+
+        if not writes:
+            raise ValueError(
+                "Cannot commit a transaction without writes."
+            )
+
+        url = (
+            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
+            f"/databases/(default)/documents:commit"
+        )
+
+        result = self._send_request(
+            "POST",
+            url,
+            token,
+            json={
+                "writes": writes,
+                "transaction": transaction_id
+            }
+        )
+
+        transaction_context["writes"].clear()
+
+        return result
+
+    def rollback_transaction(self, transaction_context):
+        """Roll back an active Firestore transaction."""
+
+        user_id, token, transaction_id, writes = (
+            self._validate_transaction_context(transaction_context)
+        )
+
+        url = (
+            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
+            f"/databases/(default)/documents:rollback"
+        )
+
+        result = self._send_request(
+            "POST",
+            url,
+            token,
+            json={
+                "transaction": transaction_id
+            }
+        )
+
+        writes.clear()
+
+        return True
+
+    # ==========================================
+    # DOCUMENT FORMATTING
+    # ==========================================
 
     @staticmethod
     def _format_document(document):
