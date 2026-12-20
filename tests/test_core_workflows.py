@@ -29,6 +29,24 @@ def database(tmp_path):
     sqlite_manager.close_database_connection()
 
 
+def test_firebase_project_config_matches_new_web_app():
+    from firebase.firebase_config import (
+        FIREBASE_APP_ID,
+        FIREBASE_AUTH_DOMAIN,
+        FIREBASE_CONFIG,
+        FIREBASE_FIRESTORE_BASE_URL,
+        FIREBASE_PROJECT_ID,
+        FIREBASE_STORAGE_BUCKET,
+    )
+
+    assert FIREBASE_CONFIG["apiKey"] == "AIzaSyDGsPLDOoA7eMS4eA-LVcbXPpzYDJ2beIo"
+    assert FIREBASE_AUTH_DOMAIN == "medistock-8217.firebaseapp.com"
+    assert FIREBASE_PROJECT_ID == "medistock-8217"
+    assert FIREBASE_STORAGE_BUCKET == "medistock-8217.firebasestorage.app"
+    assert FIREBASE_APP_ID == "1:128228770635:web:7b4800e03530b997cedece"
+    assert "medistock-8217" in FIREBASE_FIRESTORE_BASE_URL
+
+
 def add_medicine_with_batch(database, quantity=10, expiry=None):
     medicine_id = MedicineService().add_medicine(
         "Test Medicine",
