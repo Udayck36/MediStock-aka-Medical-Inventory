@@ -23,4 +23,5 @@ pytest>=8.0.0
 
 # Barcode scanning & multi-format decoding
 opencv-python>=4.9.0
-zxing-cpp>=2.2.0
+
+google-auth-oauthlib>=1.5.0
