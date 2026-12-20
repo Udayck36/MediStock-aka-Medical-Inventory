@@ -1,149 +1,139 @@
+"""In-memory Firebase authentication session management."""
 
-# ==========================================
-# MediStock - Firebase Session Manager
-# ==========================================
-
-from datetime import datetime, timedelta, timezone
-
-
-# Current authenticated session (stored in memory).
-_current_session = None
+from dataclasses import dataclass
+from threading import RLock
+from time import time
 
 
-def set_session(
-    user_id,
-    email,
-    id_token,
-    refresh_token,
-    expires_in
-):
-    """Create or update the current Firebase session."""
+@dataclass(frozen=True, repr=False)
+class AuthSession:
+    uid: str
+    email: str
+    id_token: str
+    refresh_token: str
+    expires_at: float
+    provider: str
+    display_name: str = ""
+    photo_url: str = ""
 
-    global _current_session
+    @classmethod
+    def from_firebase_response(cls, response, provider):
+        uid = response.get("localId") or response.get("user_id")
+        id_token = response.get("idToken") or response.get("id_token")
+        refresh_token = response.get("refreshToken") or response.get("refresh_token")
+        if not uid or not id_token or not refresh_token:
+            raise ValueError("Firebase returned an incomplete authentication session.")
+        try:
+            expires_in = int(response.get("expiresIn") or response.get("expires_in"))
+        except (TypeError, ValueError) as error:
+            raise ValueError("Firebase returned an invalid token expiry.") from error
+        display_name = str(
+            response.get("displayName")
+            or response.get("display_name")
+            or ""
+        ).strip()
+        photo_url = str(
+            response.get("photoUrl")
+            or response.get("photo_url")
+            or ""
+        ).strip()
+        return cls(
+            uid=str(uid),
+            email=str(response.get("email") or ""),
+            id_token=str(id_token),
+            refresh_token=str(refresh_token),
+            expires_at=time() + expires_in,
+            provider=provider,
+            display_name=display_name,
+            photo_url=photo_url,
+        )
 
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("A valid user ID is required.")
+    @property
+    def is_expired(self):
+        return time() >= self.expires_at
 
-    if not isinstance(email, str) or not email.strip():
-        raise ValueError("A valid email address is required.")
+    def __repr__(self):
+        return (
+            f"AuthSession(uid={self.uid!r}, email={self.email!r}, "
+            f"provider={self.provider!r}, expires_at={self.expires_at!r}, "
+            "tokens=<redacted>)"
+        )
 
-    if not isinstance(id_token, str) or not id_token.strip():
-        raise ValueError("A valid ID token is required.")
 
-    if not isinstance(refresh_token, str) or not refresh_token.strip():
-        raise ValueError("A valid refresh token is required.")
+class SessionManager:
+    """Keep the current user's Firebase tokens out of SQLite and logs."""
 
-    try:
-        expiry_seconds = int(expires_in)
-    except (TypeError, ValueError):
-        raise ValueError("Token expiry must be a positive number.")
+    def __init__(self):
+        self._session = None
+        self._saved_accounts = {}
+        self._lock = RLock()
 
-    if expiry_seconds <= 0:
-        raise ValueError("Token expiry must be a positive number.")
+    def get_session(self):
+        with self._lock:
+            return self._session
 
-    expires_at = (
-        datetime.now(timezone.utc)
-        + timedelta(seconds=expiry_seconds)
-    )
+    def set_session(self, firebase_response, provider):
+        session = AuthSession.from_firebase_response(firebase_response, provider)
+        with self._lock:
+            self._session = session
+            self._saved_accounts[session.uid] = session
+        return session
 
-    _current_session = {
-        "user_id": user_id.strip(),
-        "email": email.strip(),
-        "id_token": id_token,
-        "refresh_token": refresh_token,
-        "expires_at": expires_at
-    }
+    def set_restored_session(self, session):
+        """Restore a pre-constructed AuthSession without resetting expires_at."""
+        with self._lock:
+            self._session = session
+            self._saved_accounts[session.uid] = session
+        return session
 
-    return True
+    def cache_session(self, session):
+        """Cache a restored session without making it active."""
+        with self._lock:
+            self._saved_accounts[session.uid] = session
+        return session
+
+    def get_saved_accounts(self):
+        with self._lock:
+            return list(self._saved_accounts.values())
+
+    def get_account_session(self, uid):
+        with self._lock:
+            return self._saved_accounts.get(str(uid))
+
+    def switch_account(self, uid):
+        with self._lock:
+            account = self._saved_accounts.get(str(uid))
+            if account is None:
+                raise KeyError("Saved account session not found.")
+            self._session = account
+            return account
+
+    def remove_account(self, uid):
+        with self._lock:
+            self._saved_accounts.pop(str(uid), None)
+            if self._session is not None and self._session.uid == str(uid):
+                self._session = None
+
+    def clear_session(self, remove_saved=False):
+        with self._lock:
+            if remove_saved and self._session is not None:
+                self._saved_accounts.pop(self._session.uid, None)
+            self._session = None
+
+    def is_authenticated(self):
+        return self.get_session() is not None
+
+
+session_manager = SessionManager()
 
 
 def get_session():
-    """Return a copy of the current session, if available."""
-
-    if _current_session is None:
-        return None
-
-    return _current_session.copy()
+    return session_manager.get_session()
 
 
-def is_logged_in():
-    """Check whether a session exists."""
-    return _current_session is not None
-
-
-def is_token_expired():
-    """Check whether the current ID token has expired."""
-
-    if _current_session is None:
-        return True
-
-    return datetime.now(timezone.utc) >= _current_session["expires_at"]
-
-
-def get_id_token():
-    """Return the current ID token if it is still valid."""
-
-    if _current_session is None or is_token_expired():
-        return None
-
-    return _current_session["id_token"]
-
-
-def get_refresh_token():
-    """Return the refresh token if a session exists."""
-
-    if _current_session is None:
-        return None
-
-    return _current_session["refresh_token"]
-
-
-def update_tokens(id_token, refresh_token, expires_in):
-    """Update tokens after Firebase refreshes authentication."""
-
-    if _current_session is None:
-        raise RuntimeError("No active session to update.")
-
-    if not isinstance(id_token, str) or not id_token.strip():
-        raise ValueError("A valid ID token is required.")
-
-    if not isinstance(refresh_token, str) or not refresh_token.strip():
-        raise ValueError("A valid refresh token is required.")
-
-    try:
-        expiry_seconds = int(expires_in)
-    except (TypeError, ValueError):
-        raise ValueError("Token expiry must be a positive number.")
-
-    if expiry_seconds <= 0:
-        raise ValueError("Token expiry must be a positive number.")
-
-    _current_session["id_token"] = id_token
-    _current_session["refresh_token"] = refresh_token
-    _current_session["expires_at"] = (
-        datetime.now(timezone.utc)
-        + timedelta(seconds=expiry_seconds)
-    )
-
-    return True
+def set_session(firebase_response, provider):
+    return session_manager.set_session(firebase_response, provider)
 
 
 def clear_session():
-    """Log out by clearing all in-memory session information."""
-
-    global _current_session
-
-    _current_session = None
-    return True
-
-
-def get_current_user():
-    """Return basic user information without exposing tokens."""
-
-    if _current_session is None:
-        return None
-
-    return {
-        "user_id": _current_session["user_id"],
-        "email": _current_session["email"]
-    }
+    session_manager.clear_session()
