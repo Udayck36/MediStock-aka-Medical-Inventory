@@ -1,751 +1,269 @@
+"""Firebase Cloud Firestore REST client with user-isolated paths and optimistic preconditions."""
 
-# ==========================================
-# MediStock - Firebase Firestore Service
-# ==========================================
-
-import math
-import re
-from urllib.parse import quote
+from datetime import datetime, timezone
 
 import requests
 
-from firebase.firebase_config import (
-    FIREBASE_PROJECT_ID,
-    FIRESTORE_BASE_URL,
-    is_firebase_configured
-)
+from firebase.firebase_config import FIREBASE_FIRESTORE_BASE_URL, FIREBASE_PROJECT_ID
 
-from firebase.session_manager import (
-    get_current_user,
-    get_id_token,
-    is_logged_in,
-    is_token_expired
-)
 
-from firebase.auth_service import FirebaseAuthService
+REQUEST_TIMEOUT = (5, 20)
+
+
+class FirestoreError(RuntimeError):
+    """Raised on Firestore API or connectivity failures."""
+
+
+class SyncConflictError(FirestoreError):
+    """Raised when a cloud document version conflicts with a local base version."""
+
+
+def _utc_now_iso():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def encode_firestore_value(value):
+    if value is None:
+        return {"nullValue": None}
+    if isinstance(value, bool):
+        return {"booleanValue": value}
+    if isinstance(value, int):
+        return {"integerValue": str(value)}
+    if isinstance(value, float):
+        return {"doubleValue": float(value)}
+    if isinstance(value, list):
+        return {"arrayValue": {"values": [encode_firestore_value(v) for v in value]}}
+    if isinstance(value, dict):
+        return {"mapValue": {"fields": {str(k): encode_firestore_value(v) for k, v in value.items()}}}
+    return {"stringValue": str(value)}
+
+
+def decode_firestore_value(wrapped):
+    if not isinstance(wrapped, dict):
+        return wrapped
+    if "nullValue" in wrapped:
+        return None
+    if "booleanValue" in wrapped:
+        return bool(wrapped["booleanValue"])
+    if "integerValue" in wrapped:
+        return int(wrapped["integerValue"])
+    if "doubleValue" in wrapped:
+        return float(wrapped["doubleValue"])
+    if "stringValue" in wrapped:
+        return str(wrapped["stringValue"])
+    if "timestampValue" in wrapped:
+        return str(wrapped["timestampValue"])
+    if "arrayValue" in wrapped:
+        return [decode_firestore_value(v) for v in wrapped["arrayValue"].get("values", [])]
+    if "mapValue" in wrapped:
+        return {
+            k: decode_firestore_value(v)
+            for k, v in wrapped["mapValue"].get("fields", {}).items()
+        }
+    return None
+
+
+def encode_document(data):
+    return {"fields": {str(k): encode_firestore_value(v) for k, v in data.items()}}
+
+
+def decode_document(doc):
+    fields = doc.get("fields") or {}
+    decoded = {k: decode_firestore_value(v) for k, v in fields.items()}
+    decoded["_updateTime"] = doc.get("updateTime")
+    decoded["_name"] = doc.get("name")
+    return decoded
 
 
 class FirestoreService:
-    """Handle authenticated Firestore REST API operations."""
+    """User-isolated Firestore REST API operations under users/{uid}/{collection}/{doc_id}."""
 
-    TIMEOUT = 15
-    MAX_PAGE_SIZE = 1000
+    def __init__(self, http_client=None, base_url=None):
+        self._http = http_client or requests
+        self._base_url = (base_url or FIREBASE_FIRESTORE_BASE_URL).rstrip("/")
 
-    def __init__(self):
-        self.auth_service = FirebaseAuthService()
+    def _doc_url(self, uid, collection, doc_id):
+        return f"{self._base_url}/users/{uid}/{collection}/{doc_id}"
 
-    # ==========================================
-    # CONFIGURATION AND VALIDATION
-    # ==========================================
-
-    def _validate_configuration(self):
-        """Check Firebase configuration."""
-
-        if not is_firebase_configured():
-            raise RuntimeError("Firebase is not configured.")
+    def _col_url(self, uid, collection):
+        return f"{self._base_url}/users/{uid}/{collection}"
 
     @staticmethod
-    def _validate_collection(collection):
-        """Validate a top-level collection name."""
-
-        if (
-            not isinstance(collection, str)
-            or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", collection)
-        ):
-            raise ValueError("Invalid collection name.")
-
-        return collection
-
-    @staticmethod
-    def _validate_document_id(document_id):
-        """Validate a Firestore document ID."""
-
-        if (
-            not isinstance(document_id, str)
-            or not document_id.strip()
-            or "/" in document_id
-            or document_id.strip() in {".", ".."}
-        ):
-            raise ValueError("Invalid document ID.")
-
-        return document_id.strip()
-
-    def _get_authenticated_context(self):
-        """Get the authenticated user's ID and valid ID token."""
-
-        if not is_logged_in():
-            raise RuntimeError(
-                "Please log in before accessing Firestore."
-            )
-
-        user = get_current_user()
-
-        if not user or not user.get("user_id"):
-            raise RuntimeError(
-                "Authenticated user information is missing."
-            )
-
-        if is_token_expired():
-            try:
-                self.auth_service.refresh_session()
-
-            except (RuntimeError, ConnectionError) as error:
-                raise RuntimeError(
-                    "Session expired. Please log in again."
-                ) from error
-
-        token = get_id_token()
-
-        if not token:
-            raise RuntimeError(
-                "A valid Firebase ID token is unavailable."
-            )
-
-        return user["user_id"], token
-
-    def _collection_url(self, collection, user_id):
-        """Build a user-specific Firestore collection URL."""
-
-        safe_user_id = quote(user_id, safe="")
-
-        return (
-            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents"
-            f"/users/{safe_user_id}/{collection}"
-        )
-
-    def _document_url(self, collection, document_id, user_id):
-        """Build a user-specific Firestore document URL."""
-
-        return (
-            f"{self._collection_url(collection, user_id)}"
-            f"/{quote(document_id, safe='')}"
-        )
-
-    # ==========================================
-    # FIRESTORE DATA ENCODING
-    # ==========================================
-
-    @staticmethod
-    def _encode_value(value):
-        """Convert Python values into Firestore REST values."""
-
-        if value is None:
-            return {"nullValue": None}
-
-        if isinstance(value, bool):
-            return {"booleanValue": value}
-
-        if isinstance(value, int):
-            return {"integerValue": str(value)}
-
-        if isinstance(value, float):
-            if not math.isfinite(value):
-                raise ValueError(
-                    "Firestore does not support NaN or infinity."
-                )
-
-            return {"doubleValue": value}
-
-        if isinstance(value, str):
-            return {"stringValue": value}
-
-        if isinstance(value, (list, tuple)):
-            return {
-                "arrayValue": {
-                    "values": [
-                        FirestoreService._encode_value(item)
-                        for item in value
-                    ]
-                }
-            }
-
-        if isinstance(value, dict):
-            return {
-                "mapValue": {
-                    "fields": {
-                        str(key): FirestoreService._encode_value(item)
-                        for key, item in value.items()
-                    }
-                }
-            }
-
-        raise ValueError(
-            f"Unsupported Firestore data type: {type(value).__name__}"
-        )
-
-    @staticmethod
-    def _decode_value(value):
-        """Convert Firestore REST values into Python values."""
-
-        if "nullValue" in value:
-            return None
-
-        if "booleanValue" in value:
-            return value["booleanValue"]
-
-        if "integerValue" in value:
-            return int(value["integerValue"])
-
-        if "doubleValue" in value:
-            return float(value["doubleValue"])
-
-        if "stringValue" in value:
-            return value["stringValue"]
-
-        if "arrayValue" in value:
-            return [
-                FirestoreService._decode_value(item)
-                for item in value["arrayValue"].get("values", [])
-            ]
-
-        if "mapValue" in value:
-            return FirestoreService._decode_fields(
-                value["mapValue"].get("fields", {})
-            )
-
-        return None
-
-    @staticmethod
-    def _decode_fields(fields):
-        """Decode a Firestore document's fields."""
-
+    def _headers(id_token):
+        if not id_token:
+            raise FirestoreError("Authentication token is required for Firestore access.")
         return {
-            key: FirestoreService._decode_value(value)
-            for key, value in fields.items()
+            "Authorization": f"Bearer {id_token}",
+            "Content-Type": "application/json",
         }
 
-    @staticmethod
-    def _encode_fields(data):
-        """Encode a Python dictionary for Firestore."""
-
-        if not isinstance(data, dict) or not data:
-            raise ValueError(
-                "Document data must be a non-empty dictionary."
-            )
-
-        return {
-            key: FirestoreService._encode_value(value)
-            for key, value in data.items()
-        }
-
-    @staticmethod
-    def _validate_field_names(data):
-        """Validate top-level Firestore field names."""
-
-        for field in data:
-            if (
-                not isinstance(field, str)
-                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field)
-            ):
-                raise ValueError("Invalid top-level field name.")
-
-    # ==========================================
-    # HTTP RESPONSE HANDLING
-    # ==========================================
-
-    @staticmethod
-    def _handle_response(response):
-        """Handle Firestore API responses safely."""
-
+    def get_document(self, uid, collection, doc_id, id_token):
         try:
-            data = response.json() if response.content else {}
-
-        except ValueError as error:
-            raise RuntimeError(
-                "Firestore returned an invalid response."
-            ) from error
-
-        if not isinstance(data, dict):
-            data = {}
-
-        if not response.ok:
-            error = data.get("error", {})
-
-            if not isinstance(error, dict):
-                error = {}
-
-            message = error.get(
-                "message",
-                "Unknown Firestore error"
+            resp = self._http.get(
+                self._doc_url(uid, collection, doc_id),
+                headers=self._headers(id_token),
+                timeout=REQUEST_TIMEOUT,
             )
-
-            if response.status_code == 401:
-                message = (
-                    "Firebase authentication failed. "
-                    "Please log in again."
-                )
-
-            elif response.status_code == 403:
-                message = (
-                    "Firestore permission denied. "
-                    "Check your Firestore Security Rules."
-                )
-
-            elif response.status_code == 404:
-                message = (
-                    "The requested Firestore document was not found."
-                )
-
-            raise RuntimeError(f"Firestore error: {message}")
-
-        return data
-
-    def _send_request(self, method, url, token, **kwargs):
-        """Send an authenticated Firestore request."""
-
-        headers = kwargs.pop("headers", {})
-        headers["Authorization"] = f"Bearer {token}"
-
-        try:
-            response = requests.request(
-                method,
-                url,
-                headers=headers,
-                timeout=self.TIMEOUT,
-                **kwargs
-            )
-
         except requests.RequestException as error:
-            raise ConnectionError(
-                "Could not connect to Firebase Firestore."
-            ) from error
+            raise FirestoreError("Unable to reach Cloud Firestore.") from error
 
-        return self._handle_response(response)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise FirestoreError(f"Firestore read failed (HTTP {resp.status_code}).")
+        return decode_document(resp.json())
 
-    # ==========================================
-    # CREATE DOCUMENT
-    # ==========================================
+    def list_collection(self, uid, collection, id_token, page_size=200):
+        docs = []
+        next_token = None
+        while True:
+            params = {"pageSize": page_size}
+            if next_token:
+                params["pageToken"] = next_token
+            try:
+                resp = self._http.get(
+                    self._col_url(uid, collection),
+                    headers=self._headers(id_token),
+                    params=params,
+                    timeout=REQUEST_TIMEOUT,
+                )
+            except requests.RequestException as error:
+                raise FirestoreError("Unable to reach Cloud Firestore.") from error
+            if resp.status_code == 404:
+                return []
+            if resp.status_code >= 400:
+                raise FirestoreError(f"Firestore list failed (HTTP {resp.status_code}).")
+            body = resp.json()
+            for item in body.get("documents", []):
+                docs.append(decode_document(item))
+            next_token = body.get("nextPageToken")
+            if not next_token:
+                break
+        return docs
 
-    def create_document(self, collection, data, document_id=None):
-        """Create a document inside the current user's collection."""
-
-        self._validate_configuration()
-
-        collection = self._validate_collection(collection)
-        fields = self._encode_fields(data)
-
-        user_id, token = self._get_authenticated_context()
-
-        url = self._collection_url(collection, user_id)
+    def upsert_document(self, uid, collection, doc_id, data, id_token, expected_base_version=None):
+        """Write a document under users/{uid}/{collection}/{doc_id} with metadata."""
+        payload = dict(data)
+        payload["document_id"] = doc_id
+        payload.setdefault("created_at", _utc_now_iso())
+        payload["updated_at"] = _utc_now_iso()
+        payload.setdefault("deleted_at", None)
+        payload.setdefault("schema_version", 2)
+        payload.setdefault("version", int(expected_base_version or 1))
 
         params = {}
+        if expected_base_version is not None and int(expected_base_version) > 1:
+            remote = self.get_document(uid, collection, doc_id, id_token)
+            if remote is not None:
+                remote_ver = int(remote.get("version") or 1)
+                if remote_ver >= int(expected_base_version):
+                    raise SyncConflictError(
+                        f"Version conflict on {collection}/{doc_id}: "
+                        f"cloud version {remote_ver} >= local {expected_base_version}."
+                    )
+                if remote.get("_updateTime"):
+                    params["currentDocument.updateTime"] = remote["_updateTime"]
 
-        if document_id is not None:
-            params["documentId"] = self._validate_document_id(
-                document_id
+        try:
+            resp = self._http.patch(
+                self._doc_url(uid, collection, doc_id),
+                headers=self._headers(id_token),
+                params=params or None,
+                json=encode_document(payload),
+                timeout=REQUEST_TIMEOUT,
+            )
+        except requests.RequestException as error:
+            raise FirestoreError("Unable to reach Cloud Firestore.") from error
+
+        if resp.status_code in (409, 412):
+            raise SyncConflictError(f"Concurrent update conflict on {collection}/{doc_id}.")
+        if resp.status_code == 403 and collection == "sales":
+            # Sales are immutable in firestore.rules (allow update: if false).
+            # If a retry hits 403 because this exact sale UUID already exists, treat as idempotent success.
+            try:
+                existing = self.get_document(uid, collection, doc_id, id_token)
+                if existing is not None and existing.get("document_id") == doc_id:
+                    return existing
+            except FirestoreError:
+                pass
+        if resp.status_code >= 400:
+            raise FirestoreError(f"Firestore write failed (HTTP {resp.status_code}).")
+        return decode_document(resp.json())
+
+    def apply_stock_delta_safe(
+        self,
+        uid,
+        batch_uuid,
+        delta,
+        expected_base_version,
+        id_token,
+        fallback_payload=None,
+        event_uuid=None,
+    ):
+        """
+        Concurrency-safe, idempotent stock delta sync using Firestore updateTime precondition commit.
+
+        Prevents two devices from silently overwriting each other's stock deductions AND prevents
+        duplicate stock deductions when an outbox event is retried after an interrupted response.
+        """
+        remote = self.get_document(uid, "batches", batch_uuid, id_token)
+        if remote is None:
+            if fallback_payload is None:
+                raise FirestoreError(f"Remote batch {batch_uuid} not found.")
+            initial = dict(fallback_payload)
+            if event_uuid:
+                initial["applied_event_uuids"] = [str(event_uuid)]
+            return self.upsert_document(uid, "batches", batch_uuid, initial, id_token)
+
+        applied = list(remote.get("applied_event_uuids") or [])
+        if event_uuid and str(event_uuid) in applied:
+            # Idempotent retry: this exact stock delta event was already committed on Firestore.
+            return remote
+
+        remote_qty = int(remote.get("quantity") or 0)
+        remote_ver = int(remote.get("version") or 1)
+        new_qty = remote_qty + int(delta)
+        if new_qty < 0:
+            raise SyncConflictError(
+                f"Stock conflict on batch {batch_uuid}: remote qty {remote_qty} cannot absorb delta {delta}."
             )
 
-        result = self._send_request(
-            "POST",
-            url,
-            token,
-            params=params,
-            json={"fields": fields}
-        )
+        updated = {k: v for k, v in remote.items() if not k.startswith("_")}
+        updated["quantity"] = new_qty
+        updated["version"] = remote_ver + 1
+        updated["updated_at"] = _utc_now_iso()
+        if event_uuid:
+            applied.append(str(event_uuid))
+            updated["applied_event_uuids"] = applied[-100:]
 
-        return self._format_document(result)
-
-    # ==========================================
-    # GET DOCUMENT
-    # ==========================================
-
-    def get_document(self, collection, document_id):
-        """Retrieve one document belonging to the current user."""
-
-        self._validate_configuration()
-
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        user_id, token = self._get_authenticated_context()
-
-        url = self._document_url(
-            collection,
-            document_id,
-            user_id
-        )
-
-        result = self._send_request("GET", url, token)
-
-        return self._format_document(result)
-
-    # ==========================================
-    # LIST DOCUMENTS
-    # ==========================================
-
-    def list_documents(self, collection, page_size=100):
-        """Retrieve documents from the current user's collection."""
-
-        self._validate_configuration()
-
-        collection = self._validate_collection(collection)
-
-        if (
-            type(page_size) is not int
-            or not 1 <= page_size <= self.MAX_PAGE_SIZE
-        ):
-            raise ValueError(
-                f"Page size must be between 1 and {self.MAX_PAGE_SIZE}."
-            )
-
-        user_id, token = self._get_authenticated_context()
-
-        url = self._collection_url(collection, user_id)
-
-        result = self._send_request(
-            "GET",
-            url,
-            token,
-            params={"pageSize": page_size}
-        )
-
-        return [
-            self._format_document(document)
-            for document in result.get("documents", [])
-        ]
-
-    # ==========================================
-    # UPDATE DOCUMENT
-    # ==========================================
-
-    def update_document(self, collection, document_id, data):
-        """Update fields in an existing document."""
-
-        self._validate_configuration()
-
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        fields = self._encode_fields(data)
-        self._validate_field_names(data)
-
-        user_id, token = self._get_authenticated_context()
-
-        url = self._document_url(
-            collection,
-            document_id,
-            user_id
-        )
-
-        params = [
-            ("updateMask.fieldPaths", field)
-            for field in data
-        ]
-
-        result = self._send_request(
-            "PATCH",
-            url,
-            token,
-            params=params,
-            json={"fields": fields}
-        )
-
-        return self._format_document(result)
-
-    # ==========================================
-    # DELETE DOCUMENT
-    # ==========================================
-
-    def delete_document(self, collection, document_id):
-        """Delete a document belonging to the current user."""
-
-        self._validate_configuration()
-
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        user_id, token = self._get_authenticated_context()
-
-        url = self._document_url(
-            collection,
-            document_id,
-            user_id
-        )
-
-        self._send_request("DELETE", url, token)
-
-        return True
-
-    # ==========================================
-    # FIRESTORE TRANSACTIONS
-    # ==========================================
-
-    def begin_transaction(self):
-        """Start a Firestore read-write transaction."""
-
-        self._validate_configuration()
-
-        user_id, token = self._get_authenticated_context()
-
-        url = (
-            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents:beginTransaction"
-        )
-
-        result = self._send_request(
-            "POST",
-            url,
-            token,
-            json={
-                "options": {
-                    "readWrite": {}
-                }
-            }
-        )
-
-        transaction_id = result.get("transaction")
-
-        if not transaction_id:
-            raise RuntimeError(
-                "Firestore did not return a transaction ID."
-            )
-
-        return {
-            "user_id": user_id,
-            "token": token,
-            "transaction": transaction_id,
-            "writes": []
+        doc_path = f"projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents/users/{uid}/batches/{batch_uuid}"
+        commit_url = f"{self._base_url.rsplit('/documents', 1)[0]}/documents:commit"
+        commit_body = {
+            "writes": [{
+                "update": {
+                    "name": doc_path,
+                    "fields": encode_document(updated)["fields"],
+                },
+                "currentDocument": {"updateTime": remote["_updateTime"]},
+            }]
         }
-
-    @staticmethod
-    def _validate_transaction_context(transaction_context):
-        """Validate an active transaction context."""
-
-        if not isinstance(transaction_context, dict):
-            raise ValueError("Invalid transaction context.")
-
-        user_id = transaction_context.get("user_id")
-        token = transaction_context.get("token")
-        transaction_id = transaction_context.get("transaction")
-        writes = transaction_context.get("writes")
-
-        if (
-            not user_id
-            or not token
-            or not transaction_id
-            or not isinstance(writes, list)
-        ):
-            raise ValueError("Incomplete transaction context.")
-
-        return user_id, token, transaction_id, writes
-
-    def get_document_in_transaction(
-        self,
-        transaction_context,
-        collection,
-        document_id
-    ):
-        """Read a document inside an active Firestore transaction."""
-
-        user_id, token, transaction_id, writes = (
-            self._validate_transaction_context(transaction_context)
-        )
-
-        if writes:
-            raise RuntimeError(
-                "All transaction reads must happen before writes."
+        try:
+            resp = self._http.post(
+                commit_url,
+                headers=self._headers(id_token),
+                json=commit_body,
+                timeout=REQUEST_TIMEOUT,
             )
+        except requests.RequestException as error:
+            raise FirestoreError("Unable to reach Cloud Firestore.") from error
 
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        url = self._document_url(
-            collection,
-            document_id,
-            user_id
-        )
-
-        result = self._send_request(
-            "GET",
-            url,
-            token,
-            params={
-                "transaction": transaction_id
-            }
-        )
-
-        return self._format_document(result)
-
-    def create_document_in_transaction(
-        self,
-        transaction_context,
-        collection,
-        document_id,
-        data
-    ):
-        """Queue a document creation inside a transaction."""
-
-        user_id, token, transaction_id, writes = (
-            self._validate_transaction_context(transaction_context)
-        )
-
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        fields = self._encode_fields(data)
-
-        document_name = (
-            f"projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents"
-            f"/users/{quote(user_id, safe='')}"
-            f"/{collection}/{quote(document_id, safe='')}"
-        )
-
-        writes.append({
-            "update": {
-                "name": document_name,
-                "fields": fields
-            },
-            "currentDocument": {
-                "exists": False
-            }
-        })
-
-        return True
-
-    def update_document_in_transaction(
-        self,
-        transaction_context,
-        collection,
-        document_id,
-        data
-    ):
-        """Queue a document update inside a transaction."""
-
-        user_id, token, transaction_id, writes = (
-            self._validate_transaction_context(transaction_context)
-        )
-
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        fields = self._encode_fields(data)
-        self._validate_field_names(data)
-
-        document_name = (
-            f"projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents"
-            f"/users/{quote(user_id, safe='')}"
-            f"/{collection}/{quote(document_id, safe='')}"
-        )
-
-        writes.append({
-            "update": {
-                "name": document_name,
-                "fields": fields
-            },
-            "updateMask": {
-                "fieldPaths": list(data.keys())
-            },
-            "currentDocument": {
-                "exists": True
-            }
-        })
-
-        return True
-
-    def delete_document_in_transaction(
-        self,
-        transaction_context,
-        collection,
-        document_id
-    ):
-        """Queue a document deletion inside a transaction."""
-
-        user_id, token, transaction_id, writes = (
-            self._validate_transaction_context(transaction_context)
-        )
-
-        collection = self._validate_collection(collection)
-        document_id = self._validate_document_id(document_id)
-
-        document_name = (
-            f"projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents"
-            f"/users/{quote(user_id, safe='')}"
-            f"/{collection}/{quote(document_id, safe='')}"
-        )
-
-        writes.append({
-            "delete": document_name,
-            "currentDocument": {
-                "exists": True
-            }
-        })
-
-        return True
-
-    def commit_transaction(self, transaction_context):
-        """Atomically commit all queued transaction writes."""
-
-        user_id, token, transaction_id, writes = (
-            self._validate_transaction_context(transaction_context)
-        )
-
-        if not writes:
-            raise ValueError(
-                "Cannot commit a transaction without writes."
+        if resp.status_code in (409, 412):
+            raise SyncConflictError(
+                f"Concurrent modification detected on batch {batch_uuid}; retrying safely."
             )
+        if resp.status_code >= 400:
+            raise FirestoreError(f"Firestore commit failed (HTTP {resp.status_code}).")
+        return updated
 
-        url = (
-            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents:commit"
-        )
 
-        result = self._send_request(
-            "POST",
-            url,
-            token,
-            json={
-                "writes": writes,
-                "transaction": transaction_id
-            }
-        )
-
-        transaction_context["writes"].clear()
-
-        return result
-
-    def rollback_transaction(self, transaction_context):
-        """Roll back an active Firestore transaction."""
-
-        user_id, token, transaction_id, writes = (
-            self._validate_transaction_context(transaction_context)
-        )
-
-        url = (
-            f"{FIRESTORE_BASE_URL}/projects/{FIREBASE_PROJECT_ID}"
-            f"/databases/(default)/documents:rollback"
-        )
-
-        result = self._send_request(
-            "POST",
-            url,
-            token,
-            json={
-                "transaction": transaction_id
-            }
-        )
-
-        writes.clear()
-
-        return True
-
-    # ==========================================
-    # DOCUMENT FORMATTING
-    # ==========================================
-
-    @staticmethod
-    def _format_document(document):
-        """Return a decoded Firestore document."""
-
-        name = document.get("name", "")
-        document_id = name.rsplit("/", 1)[-1] if name else None
-
-        return {
-            "id": document_id,
-            **FirestoreService._decode_fields(
-                document.get("fields", {})
-            )
-        }
+firestore_service = FirestoreService()

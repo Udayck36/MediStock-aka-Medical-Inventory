@@ -9,6 +9,7 @@ class InventoryAlertRepository:
 
     ALLOWED_ALERT_TYPES = {
         "low_stock",
+        "critical_stock",
         "expired",
         "near_expiry",
         "out_of_stock",

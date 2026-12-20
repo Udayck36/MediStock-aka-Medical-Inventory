@@ -1,86 +1,28 @@
+"""Firebase web configuration for MediStock cloud integration.
 
-# ==========================================
-# MediStock - Firebase Configuration
-# ==========================================
+The values below are public Firebase client configuration, not service-account
+credentials. Server secrets must still be stored outside the repository.
+"""
 
-import os
+FIREBASE_CONFIG = {
+    "apiKey": "AIzaSyDGsPLDOoA7eMS4eA-LVcbXPpzYDJ2beIo",
+    "authDomain": "medistock-8217.firebaseapp.com",
+    "projectId": "medistock-8217",
+    "storageBucket": "medistock-8217.firebasestorage.app",
+    "messagingSenderId": "128228770635",
+    "appId": "1:128228770635:web:7b4800e03530b997cedece",
+}
 
-import requests
-from dotenv import load_dotenv
+FIREBASE_API_KEY = FIREBASE_CONFIG["apiKey"]
+FIREBASE_AUTH_DOMAIN = FIREBASE_CONFIG["authDomain"]
+FIREBASE_PROJECT_ID = FIREBASE_CONFIG["projectId"]
+FIREBASE_STORAGE_BUCKET = FIREBASE_CONFIG["storageBucket"]
+FIREBASE_MESSAGING_SENDER_ID = FIREBASE_CONFIG["messagingSenderId"]
+FIREBASE_APP_ID = FIREBASE_CONFIG["appId"]
 
-
-# Load environment variables from the project root.
-BASE_DIR = os.path.dirname(
-    os.path.dirname(os.path.abspath(__file__))
+FIREBASE_AUTH_BASE_URL = "https://identitytoolkit.googleapis.com/v1"
+FIREBASE_TOKEN_BASE_URL = "https://securetoken.googleapis.com/v1"
+FIREBASE_FIRESTORE_BASE_URL = (
+    "https://firestore.googleapis.com/v1/"
+    f"projects/{FIREBASE_PROJECT_ID}/databases/(default)/documents"
 )
-
-ENV_FILE = os.path.join(BASE_DIR, ".env")
-load_dotenv(ENV_FILE)
-
-
-FIREBASE_API_KEY = os.getenv("FIREBASE_API_KEY", "").strip()
-
-FIREBASE_PROJECT_ID = os.getenv(
-    "FIREBASE_PROJECT_ID", ""
-).strip()
-
-GOOGLE_CLIENT_ID = os.getenv(
-    "GOOGLE_CLIENT_ID", ""
-).strip()
-
-GOOGLE_CLIENT_SECRET = os.getenv(
-    "GOOGLE_CLIENT_SECRET", ""
-).strip()
-
-FIREBASE_AUTH_URL = (
-    "https://identitytoolkit.googleapis.com/v1"
-)
-
-FIRESTORE_BASE_URL = (
-    "https://firestore.googleapis.com/v1"
-)
-
-
-def is_firebase_configured():
-    """Check whether the required Firebase settings exist."""
-
-    return bool(
-        FIREBASE_API_KEY
-        and FIREBASE_PROJECT_ID
-    )
-
-
-def get_firebase_config():
-    """Return Firebase configuration without exposing secrets."""
-
-    return {
-        "configured": is_firebase_configured(),
-        "project_id": FIREBASE_PROJECT_ID or None,
-        "auth_url": FIREBASE_AUTH_URL,
-        "firestore_url": (
-            f"{FIRESTORE_BASE_URL}/projects/"
-            f"{FIREBASE_PROJECT_ID}/databases/(default)/documents"
-            if FIREBASE_PROJECT_ID
-            else None
-        )
-    }
-
-
-def initialize_firebase():
-    """Validate Firebase configuration.
-
-    This checks configuration only. It does not authenticate a user
-    or verify network connectivity.
-    """
-
-    if not FIREBASE_API_KEY:
-        raise RuntimeError(
-            "FIREBASE_API_KEY is missing from the .env file."
-        )
-
-    if not FIREBASE_PROJECT_ID:
-        raise RuntimeError(
-            "FIREBASE_PROJECT_ID is missing from the .env file."
-        )
-
-    return True
