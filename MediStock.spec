@@ -10,6 +10,7 @@ Security note:
   Persistent user data is stored externally in %LOCALAPPDATA%\\MediStock\\.
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -18,10 +19,55 @@ from PyInstaller.utils.hooks import (
     collect_dynamic_libs,
     collect_submodules,
 )
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo,
+    StringFileInfo,
+    StringStruct,
+    StringTable,
+    VarFileInfo,
+    VarStruct,
+    VSVersionInfo,
+)
 
 PROJECT_ROOT = Path(SPECPATH).resolve()
 ASSETS_DIR = PROJECT_ROOT / "assets"
 ICON_PATH = ASSETS_DIR / "medistock.ico"
+
+# Read APP_VERSION directly from config/constants.py so EXE metadata always stays in sync.
+_const_text = (PROJECT_ROOT / "config" / "constants.py").read_text(encoding="utf-8")
+_ver_match = re.search(r'^\s*APP_VERSION\s*=\s*"([^"]+)"', _const_text, re.MULTILINE)
+APP_VERSION = _ver_match.group(1) if _ver_match else "1.0.0"
+_ver_parts = [int(p) for p in APP_VERSION.split(".") if p.isdigit()]
+while len(_ver_parts) < 4:
+    _ver_parts.append(0)
+_ver_tuple = tuple(_ver_parts[:4])
+
+_version_info = VSVersionInfo(
+    ffi=FixedFileInfo(
+        filevers=_ver_tuple,
+        prodvers=_ver_tuple,
+        mask=0x3F,
+        flags=0x0,
+        OS=0x40004,
+        fileType=0x1,
+        subtype=0x0,
+        date=(0, 0),
+    ),
+    kids=[
+        StringFileInfo([
+            StringTable("040904B0", [
+                StringStruct("CompanyName", "MediStock Team"),
+                StringStruct("FileDescription", "MediStock - Medical Inventory Management"),
+                StringStruct("FileVersion", ".".join(str(x) for x in _ver_tuple)),
+                StringStruct("InternalName", "MediStock"),
+                StringStruct("OriginalFilename", "MediStock.exe"),
+                StringStruct("ProductName", "MediStock"),
+                StringStruct("ProductVersion", APP_VERSION),
+            ])
+        ]),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
 
 # Bundle read-only assets ONLY (never bundle .env or data/)
 datas = [
@@ -110,6 +156,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(ICON_PATH) if ICON_PATH.exists() else None,
+    version=_version_info,
 )
 
 coll = COLLECT(
