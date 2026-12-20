@@ -70,6 +70,10 @@ def initialize_schema(connection=None):
                 category TEXT,
                 manufacturer TEXT,
                 description TEXT,
+                unit_name TEXT NOT NULL DEFAULT 'unit',
+                pack_name TEXT NOT NULL DEFAULT 'pack',
+                units_per_pack INTEGER NOT NULL DEFAULT 1
+                    CHECK (units_per_pack > 0),
 
                 minimum_stock INTEGER NOT NULL DEFAULT 0
                     CHECK (minimum_stock >= 0),
@@ -334,6 +338,27 @@ def initialize_schema(connection=None):
             "medicines",
             "updated_at",
             "TEXT"
+        )
+
+        _add_column_if_missing(
+            connection,
+            "medicines",
+            "unit_name",
+            "TEXT NOT NULL DEFAULT 'unit'"
+        )
+
+        _add_column_if_missing(
+            connection,
+            "medicines",
+            "pack_name",
+            "TEXT NOT NULL DEFAULT 'pack'"
+        )
+
+        _add_column_if_missing(
+            connection,
+            "medicines",
+            "units_per_pack",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (units_per_pack > 0)"
         )
 
         _add_column_if_missing(

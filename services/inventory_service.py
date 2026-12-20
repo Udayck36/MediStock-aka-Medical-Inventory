@@ -37,6 +37,9 @@ class InventoryService:
                 "medicine_id": medicine_id,
                 "medicine_name": medicine["medicine_name"],
                 "minimum_stock": medicine["minimum_stock"],
+                "unit_name": medicine["unit_name"],
+                "pack_name": medicine["pack_name"],
+                "units_per_pack": medicine["units_per_pack"],
                 "total_stock": total_stock,
                 "available_stock": available_stock
             })
@@ -65,6 +68,9 @@ class InventoryService:
             "medicine_id": medicine_id,
             "medicine_name": medicine["medicine_name"],
             "minimum_stock": medicine["minimum_stock"],
+            "unit_name": medicine["unit_name"],
+            "pack_name": medicine["pack_name"],
+            "units_per_pack": medicine["units_per_pack"],
             "total_stock": total_stock,
             "available_stock": available_stock,
             "batches": batches

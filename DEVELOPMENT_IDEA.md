@@ -548,7 +548,7 @@ Use exceptions internally where appropriate. The UI must display understandable 
 |---|---|
 | `main.py` | Application entry point |
 | `config/` | Settings and constants |
-| `ui/` | PyQt5 screens and components |
+| `ui/` | PyQt5 pages, components, and styles |
 | `database/` | SQLite database and repositories |
 | `firebase/` | Google authentication and Firestore |
 | `services/` | Business logic |
