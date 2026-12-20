@@ -1,16 +1,14 @@
-
 # MediStock - Credit Repository
 
-from database.sqlite_manager import (
-    execute_query,
-    fetch_one,
-    fetch_all,
-    transaction,
-)
+from uuid import uuid4
+
+from database.money import from_paise, to_paise
+from database.sqlite_manager import ensure_transaction, execute_query, fetch_all, fetch_one
+from database.workspace_events import enqueue_sync_event, get_device_id, record_audit_log
 
 
 class CreditRepository:
-    """Handles SQLite operations for customer credits and payments."""
+    """Handles SQLite operations for customer credits and payments with paise precision."""
 
     PAYMENT_STATUSES = {"pending", "partial", "paid"}
 
@@ -22,78 +20,98 @@ class CreditRepository:
         due_date=None,
     ):
         """Create a credit record and return its generated ID."""
-
-        if total_amount <= 0:
+        total_paise = to_paise(total_amount)
+        if total_paise <= 0:
             raise ValueError("Credit amount must be greater than zero.")
 
-        cursor = execute_query(
-            """
-            INSERT INTO credits (
-                sale_id,
-                customer_id,
-                total_amount,
-                paid_amount,
-                pending_amount,
-                due_date,
-                status
-            )
-            VALUES (?, ?, ?, 0, ?, ?, 'pending')
-            """,
-            (
-                sale_id,
-                customer_id,
-                total_amount,
-                total_amount,
-                due_date,
-            ),
-        )
+        credit_uuid = str(uuid4())
+        total_val = from_paise(total_paise)
+        device = get_device_id()
 
-        return cursor.lastrowid
+        with ensure_transaction():
+            cursor = execute_query(
+                """
+                INSERT INTO credits (
+                    uuid,
+                    sale_id,
+                    customer_id,
+                    total_amount,
+                    paid_amount,
+                    pending_amount,
+                    total_amount_paise,
+                    paid_amount_paise,
+                    pending_amount_paise,
+                    due_date,
+                    status,
+                    version,
+                    last_modified_by,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, 0, ?, ?, 0, ?, ?, 'pending', 1, ?, CURRENT_TIMESTAMP)
+                """,
+                (
+                    credit_uuid,
+                    sale_id,
+                    customer_id,
+                    total_val,
+                    total_val,
+                    total_paise,
+                    total_paise,
+                    due_date,
+                    device,
+                ),
+            )
+            credit_id = cursor.lastrowid
+            payload = {
+                "document_id": credit_uuid,
+                "sale_id": sale_id,
+                "customer_id": customer_id,
+                "total_amount": total_val,
+                "total_amount_paise": total_paise,
+                "paid_amount": 0.0,
+                "paid_amount_paise": 0,
+                "pending_amount": total_val,
+                "pending_amount_paise": total_paise,
+                "due_date": due_date,
+                "status": "pending",
+                "version": 1,
+            }
+            record_audit_log("create", "credit", credit_id, credit_uuid, None, payload)
+            enqueue_sync_event("credit_transactions", credit_uuid, "upsert", payload, base_version=1)
+            return credit_id
 
     def get_credit_by_id(self, credit_id):
-        """Retrieve a credit using its ID."""
-
-        return fetch_one(
-            """
-            SELECT *
-            FROM credits
-            WHERE credit_id = ?
-            """,
-            (credit_id,),
-        )
+        return fetch_one("SELECT * FROM credits WHERE credit_id = ?", (credit_id,))
 
     def get_all_credits(self):
-        """Retrieve all credits, newest first."""
-
         return fetch_all(
             """
             SELECT *
             FROM credits
+            WHERE deleted_at IS NULL
             ORDER BY created_at DESC, credit_id DESC
             """
         )
 
     def get_credits_by_customer(self, customer_id):
-        """Retrieve all credits belonging to a customer."""
-
         return fetch_all(
             """
             SELECT *
             FROM credits
             WHERE customer_id = ?
+              AND deleted_at IS NULL
             ORDER BY created_at DESC
             """,
             (customer_id,),
         )
 
     def get_pending_credits(self):
-        """Retrieve unpaid and partially paid credits."""
-
         return fetch_all(
             """
             SELECT *
             FROM credits
             WHERE status IN ('pending', 'partial')
+              AND deleted_at IS NULL
             ORDER BY due_date ASC
             """
         )
@@ -104,77 +122,111 @@ class CreditRepository:
         amount,
         payment_method,
     ):
-        """Record a payment and update the credit balance atomically."""
-
-        if amount <= 0:
+        """Record a payment and update the credit balance atomically in paise."""
+        amount_paise = to_paise(amount)
+        if amount_paise <= 0:
             raise ValueError("Payment amount must be greater than zero.")
 
         if not payment_method or not payment_method.strip():
             raise ValueError("Payment method is required.")
 
-        with transaction():
+        with ensure_transaction():
             credit = fetch_one(
-                """
-                SELECT *
-                FROM credits
-                WHERE credit_id = ?
-                """,
+                "SELECT * FROM credits WHERE credit_id = ?",
                 (credit_id,),
             )
-
             if credit is None:
                 raise ValueError("Credit record not found.")
 
-            pending_amount = credit["pending_amount"]
+            pending_paise = (
+                int(credit["pending_amount_paise"])
+                if credit["pending_amount_paise"]
+                else to_paise(credit["pending_amount"])
+            )
+            paid_paise = (
+                int(credit["paid_amount_paise"])
+                if credit["paid_amount_paise"]
+                else to_paise(credit["paid_amount"])
+            )
 
-            if amount > pending_amount:
-                raise ValueError(
-                    "Payment cannot exceed the pending credit amount."
-                )
+            if amount_paise > pending_paise:
+                raise ValueError("Payment cannot exceed the pending credit amount.")
 
-            new_paid_amount = credit["paid_amount"] + amount
-            new_pending_amount = pending_amount - amount
+            new_paid_paise = paid_paise + amount_paise
+            new_pending_paise = pending_paise - amount_paise
+            new_paid = from_paise(new_paid_paise)
+            new_pending = from_paise(new_pending_paise)
 
-            if new_pending_amount == 0:
+            if new_pending_paise == 0:
                 new_status = "paid"
-            elif new_paid_amount > 0:
+            elif new_paid_paise > 0:
                 new_status = "partial"
             else:
                 new_status = "pending"
 
+            pay_uuid = str(uuid4())
+            device = get_device_id()
             cursor = execute_query(
                 """
                 INSERT INTO credit_payments (
+                    uuid,
                     credit_id,
                     amount,
-                    payment_method
+                    amount_paise,
+                    payment_method,
+                    version,
+                    last_modified_by
                 )
-                VALUES (?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 1, ?)
                 """,
-                (credit_id, amount, payment_method.strip()),
+                (pay_uuid, credit_id, from_paise(amount_paise), amount_paise, payment_method.strip(), device),
             )
 
+            new_version = int(credit["version"] or 1) + 1
             execute_query(
                 """
                 UPDATE credits
                 SET paid_amount = ?,
                     pending_amount = ?,
-                    status = ?
+                    paid_amount_paise = ?,
+                    pending_amount_paise = ?,
+                    status = ?,
+                    version = ?,
+                    last_modified_by = ?,
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE credit_id = ?
                 """,
                 (
-                    new_paid_amount,
-                    new_pending_amount,
+                    new_paid,
+                    new_pending,
+                    new_paid_paise,
+                    new_pending_paise,
                     new_status,
+                    new_version,
+                    device,
                     credit_id,
                 ),
             )
 
+            updated = self.get_credit_by_id(credit_id)
+            record_audit_log(
+                "credit_payment",
+                "credit",
+                credit_id,
+                updated["uuid"],
+                {"pending_amount_paise": pending_paise, "status": credit["status"]},
+                {"pending_amount_paise": new_pending_paise, "status": new_status, "payment_paise": amount_paise},
+            )
+            enqueue_sync_event(
+                "credit_transactions",
+                updated["uuid"],
+                "upsert",
+                dict(updated),
+                base_version=new_version,
+            )
             return cursor.lastrowid
 
     def get_credit_payments(self, credit_id):
-        """Retrieve payment history for a credit."""
-
         return fetch_all(
             """
             SELECT *
