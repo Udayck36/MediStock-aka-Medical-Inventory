@@ -24,6 +24,7 @@ class MedicineService:
         unit_name="unit",
         pack_name="pack",
         units_per_pack=1,
+        barcode=None,
     ):
         """Validate and add a new medicine."""
 
@@ -39,6 +40,7 @@ class MedicineService:
             unit_name=unit_name,
             pack_name=pack_name,
             units_per_pack=units_per_pack,
+            barcode=barcode,
         )
 
     def get_all_medicines(self, include_inactive=False):
@@ -57,6 +59,10 @@ class MedicineService:
             raise ValueError("Medicine not found.")
 
         return medicine
+
+    def get_medicine_by_barcode(self, barcode):
+        """Return an active medicine matching the scanned barcode."""
+        return self.medicine_repository.get_medicine_by_barcode(barcode)
 
     def search_medicines(self, search_term):
         """Search medicines by name."""
